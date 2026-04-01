@@ -1,310 +1,224 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
 import axios from "axios";
 import { useNavigate } from "react-router-dom";
-import Editor from "@monaco-editor/react"; 
+import { motion, AnimatePresence } from "framer-motion";
 import { 
-  LayoutDashboard, BookOpen, Compass, Award, Settings, LogOut, 
-  TrendingUp, BookCheck, Trophy, PlayCircle, ShoppingBag, 
-  User, Download, Clock, CreditCard, X, Lock, Save, CheckCircle, AlertCircle,
-  Code, Play, Terminal, Monitor, AlertTriangle, Eye, ChevronRight, ChevronLeft,
-  Menu, Sparkles, Zap, Cpu
+  BookOpen, Compass, LogOut, 
+  PlayCircle, Clock, 
+  LayoutDashboard,
+  Layers, Video, Link as LinkIcon
 } from "lucide-react";
-import { motion } from "framer-motion";
+import StudentMeetings from "./StudentMeetings";
 
-// ✅ AI IMPORTS
-import * as tf from "@tensorflow/tfjs";
-import * as blazeface from "@tensorflow-models/blazeface";
-import "@tensorflow/tfjs-backend-webgl";
+const API_BASE_URL = "http://127.0.0.1:8000/api/v1";
 
-// --- TYPES ---
 interface Course { id: number; title: string; description: string; price: number; image_url: string; instructor_id: number; }
-interface CodeTest { id: number; title: string; time_limit: number; problems: any[]; completed?: boolean; }
 
 const StudentDashboard = () => {
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState("home"); 
   const [availableCourses, setAvailableCourses] = useState<Course[]>([]);
   const [enrolledCourses, setEnrolledCourses] = useState<Course[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [downloadingId, setDownloadingId] = useState<number | null>(null);
-  
-  // Sidebar State
-  const [collapsed, setCollapsed] = useState(false);
+  const [meetings, setMeetings] = useState<any[]>([]);
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   
-  const userData = { name: "Student", email: "student@iqmath.com" };
+  const userData = { name: "Student", email: "student@skillforge.com", initials: "ST" };
 
-  // Modal & Settings
-  const [showModal, setShowModal] = useState(false);
-  const [selectedCourse, setSelectedCourse] = useState<Course | null>(null);
-  const [processing, setProcessing] = useState(false);
-  const [newPassword, setNewPassword] = useState("");
-  const [savingSettings, setSavingSettings] = useState(false);
-  const [toast, setToast] = useState({ show: false, message: "", type: "success" });
-
-  // --- CODE ARENA STATES ---
-  const [codeTests, setCodeTests] = useState<CodeTest[]>([]);
-  const [activeTest, setActiveTest] = useState<CodeTest | null>(null);
-  const [passKeyInput, setPassKeyInput] = useState("");
-  const [showPassKeyModal, setShowPassKeyModal] = useState<number | null>(null);
-  
-  // --- PROCTORING & IDE STATES ---
-  const [timeLeft, setTimeLeft] = useState(0);
-  const [fullScreenWarns, setFullScreenWarns] = useState(0);
-  const [isFullScreen, setIsFullScreen] = useState(true);
-  const [faceStatus, setFaceStatus] = useState<"ok" | "missing" | "multiple">("ok");
-  
-  // Problem & Code State
-  const [currentProblemIndex, setCurrentProblemIndex] = useState(0);
-  const [solutions, setSolutions] = useState<{[key: number]: string}>({});
-  const [userCode, setUserCode] = useState("");
-  const [language, setLanguage] = useState(71); 
-  
-  const [consoleOutput, setConsoleOutput] = useState("Ready to execute...");
-  const [executionStatus, setExecutionStatus] = useState("idle"); 
-  const [showHiddenCaseBtn, setShowHiddenCaseBtn] = useState(false);
-  const [viewHiddenCase, setViewHiddenCase] = useState(false);
-  
-  const videoRef = useRef<HTMLVideoElement>(null);
-
-  // 🎨 PROFESSIONAL THEME PALETTE
-  const brand = { 
-    iqBlue: "#005EB8", 
-    iqGreen: "#87C232", 
-    mainBg: "#E2E8F0",      // ✅ Professional Light Slate Background
-    cardBg: "#F8FAFC",      // ✅ Off-White Card Background
-    border: "#cbd5e1",      // Subtle Border
-    textMain: "#1e293b", 
-    textLight: "#64748b" 
-  };
-
-  const languages = [
-    { id: 71, name: "Python (3.8.1)", value: "python" },
-    { id: 62, name: "Java (OpenJDK 13)", value: "java" },
-    { id: 54, name: "C++ (GCC 9.2.0)", value: "cpp" },
-    { id: 63, name: "JavaScript (Node.js)", value: "javascript" },
-  ];
-
-  // ... (EFFECTS & HANDLERS UNCHANGED) ...
   useEffect(() => {
     const role = localStorage.getItem("role");
     if (role === "instructor") { navigate("/dashboard"); return; }
     fetchData();
-    fetchCodeTests();
   }, [activeTab]);
 
-  useEffect(() => {
-      let aiInterval: any;
-      if (activeTest) {
-          const savedWarns = localStorage.getItem(`warns_${activeTest.id}`);
-          if (savedWarns) setFullScreenWarns(parseInt(savedWarns));
-
-          const savedSolutions = localStorage.getItem(`sols_${activeTest.id}`);
-          if (savedSolutions) {
-              const parsed = JSON.parse(savedSolutions);
-              setSolutions(parsed);
-              setUserCode(parsed[0] || "# Write your solution here...");
-          } else {
-              setUserCode("# Write your solution here...");
-          }
-
-          const timer = setInterval(() => {
-              setTimeLeft(prev => {
-                  if (prev <= 1) { submitTest(); return 0; }
-                  return prev - 1;
-              });
-          }, 1000);
-
-          const handleFullScreenChange = () => {
-              if (!document.fullscreenElement) {
-                  setIsFullScreen(false);
-                  setFullScreenWarns(prev => {
-                      const newCount = prev + 1;
-                      localStorage.setItem(`warns_${activeTest.id}`, newCount.toString());
-                      if (newCount > 2) { 
-                          submitTest(); 
-                          alert("🛑 TEST TERMINATED: You exceeded the full-screen violation limit."); 
-                      }
-                      return newCount;
-                  });
-              } else {
-                  setIsFullScreen(true);
-              }
-          };
-          document.addEventListener("fullscreenchange", handleFullScreenChange);
-
-          const setupAI = async () => {
-              try {
-                  await tf.setBackend('webgl'); 
-                  const loadedModel = await blazeface.load();
-                  if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-                      const stream = await navigator.mediaDevices.getUserMedia({ video: true });
-                      if (videoRef.current) {
-                          videoRef.current.srcObject = stream;
-                          videoRef.current.onloadeddata = () => {
-                              startDetection(loadedModel);
-                          };
-                      }
-                  }
-              } catch(err) { console.error("AI Init Failed", err); }
-          };
-          setupAI();
-
-          const startDetection = (loadedModel: any) => {
-              aiInterval = setInterval(async () => {
-                  if (videoRef.current && videoRef.current.readyState === 4) {
-                      const predictions = await loadedModel.estimateFaces(videoRef.current, false);
-                      if (predictions.length === 0) setFaceStatus("missing");
-                      else if (predictions.length > 1) setFaceStatus("multiple"); 
-                      else setFaceStatus("ok");
-                  }
-              }, 500); 
-          };
-
-          return () => {
-              clearInterval(timer);
-              clearInterval(aiInterval);
-              document.removeEventListener("fullscreenchange", handleFullScreenChange);
-              if(videoRef.current && videoRef.current.srcObject) {
-                  const stream = videoRef.current.srcObject as MediaStream;
-                  stream.getTracks().forEach(track => track.stop());
-              }
-          };
-      }
-  }, [activeTest]);
-
   const fetchData = async () => {
-    setLoading(true);
     try {
       const token = localStorage.getItem("token");
       const config = { headers: { Authorization: `Bearer ${token}` } };
-      const allRes = await axios.get("http://127.0.0.1:8000/api/v1/courses", config);
-      const myRes = await axios.get("http://127.0.0.1:8000/api/v1/my-courses", config);
+      const [allRes, myRes, mRes] = await Promise.all([
+        axios.get(`${API_BASE_URL}/courses`, config),
+        axios.get(`${API_BASE_URL}/my-courses`, config),
+        axios.get(`${API_BASE_URL}/meetings/student`, config)
+      ]);
+      
       const myCourseIds = new Set(myRes.data.map((c: Course) => c.id));
       setAvailableCourses(allRes.data.filter((c: Course) => !myCourseIds.has(c.id)));
       setEnrolledCourses(myRes.data);
+      setMeetings(mRes.data);
     } catch (err: any) { 
-        if(err.response && err.response.status === 401) { localStorage.clear(); navigate("/"); }
-    } finally { setLoading(false); }
+        if(err.response?.status === 401) { localStorage.clear(); navigate("/"); }
+    }
   };
 
-  const fetchCodeTests = async () => {
-      const token = localStorage.getItem("token");
-      try {
-          const res = await axios.get("http://127.0.0.1:8000/api/v1/code-tests", { headers: { Authorization: `Bearer ${token}` } });
-          setCodeTests(res.data);
-      } catch(err) { console.error(err); }
-  };
-
-  const handleStartTest = async () => {
-      const token = localStorage.getItem("token");
-      try {
-          const formData = new FormData(); formData.append("pass_key", passKeyInput);
-          const res = await axios.post(`http://127.0.0.1:8000/api/v1/code-tests/${showPassKeyModal}/start`, formData, { headers: { Authorization: `Bearer ${token}` } });
-          const prevWarns = localStorage.getItem(`warns_${res.data.id}`);
-          if (prevWarns && parseInt(prevWarns) > 2) { alert("⛔ You have been disqualified from this test."); return; }
-          setActiveTest(res.data);
-          setTimeLeft(res.data.time_limit * 60);
-          setShowPassKeyModal(null);
-          if (document.documentElement.requestFullscreen) { document.documentElement.requestFullscreen().catch((e) => alert("Please enable full screen manually.")); }
-      } catch(err) { triggerToast("Invalid Pass Key", "error"); }
-  };
-
-  const handleDownloadCertificate = async (id: number, title: string) => { 
-    setDownloadingId(id); 
-    try {
-        const token = localStorage.getItem("token");
-        const response = await axios.get(`http://127.0.0.1:8000/api/v1/generate-pdf/${id}`, { headers: { Authorization: `Bearer ${token}` }, responseType: 'blob' });
-        const url = window.URL.createObjectURL(new Blob([response.data]));
-        const link = document.createElement('a');
-        link.href = url;
-        link.setAttribute('download', `Certificate-${title.replace(/\s+/g, "_")}.pdf`);
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        window.URL.revokeObjectURL(url);
-        triggerToast("Certificate Downloaded Successfully!");
-    } catch (err) { triggerToast("Failed to generate certificate.", "error"); } finally { setDownloadingId(null); }
-  };
-
-  const handleSave = () => { if(!activeTest) return; const newSolutions = { ...solutions, [currentProblemIndex]: userCode }; setSolutions(newSolutions); localStorage.setItem(`sols_${activeTest.id}`, JSON.stringify(newSolutions)); triggerToast("✅ Code Saved! You can move to other questions.", "success"); };
-  const handleRun = async () => { setExecutionStatus("running"); setConsoleOutput("🚀 Sending to compiler..."); setShowHiddenCaseBtn(false); setViewHiddenCase(false); const currentProb = activeTest?.problems[currentProblemIndex]; const testCases = currentProb ? JSON.parse(currentProb.test_cases) : []; const sampleInput = testCases[0]?.input || "5"; try { const token = localStorage.getItem("token"); const res = await axios.post("http://127.0.0.1:8000/api/v1/execute", { source_code: userCode, language_id: language, stdin: sampleInput }, { headers: { Authorization: `Bearer ${token}` } }); const output = res.data.stdout || res.data.stderr || res.data.compile_output || "No output"; if (res.data.status?.id === 3) { setExecutionStatus("success"); setConsoleOutput(`✅ Execution Successful:\n\n${output}`); } else { setExecutionStatus("error"); setConsoleOutput(`❌ Execution Error (Status: ${res.data.status?.description})\n\n${output}`); setShowHiddenCaseBtn(true); } } catch (err: any) { setExecutionStatus("error"); setConsoleOutput("❌ Network/Compiler Error.\n" + (err.response?.data?.detail || err.message)); } };
-  const switchQuestion = (index: number) => { handleSave(); setCurrentProblemIndex(index); setUserCode(solutions[index] || "# Write your solution here..."); setConsoleOutput("Ready to execute..."); setExecutionStatus("idle"); setShowHiddenCaseBtn(false); setViewHiddenCase(false); };
-  const returnToFullScreen = () => { document.documentElement.requestFullscreen(); setIsFullScreen(true); };
-  const submitTest = async () => { const token = localStorage.getItem("token"); if(!activeTest) return; try { const timeSpent = Math.floor((activeTest.time_limit * 60 - timeLeft) / 60); await axios.post("http://127.0.0.1:8000/api/v1/code-tests/submit", { test_id: activeTest.id, score: executionStatus === "success" ? 100 : 40, problems_solved: Object.keys(solutions).length, time_taken: `${timeSpent} mins` }, { headers: { Authorization: `Bearer ${token}` } }); setActiveTest(null); localStorage.removeItem(`warns_${activeTest.id}`); localStorage.removeItem(`sols_${activeTest.id}`); if(document.fullscreenElement) document.exitFullscreen(); triggerToast("Test Submitted Successfully! Check dashboard.", "success"); } catch(err) { console.error(err); } };
-  const triggerToast = (message: string, type: "success" | "error" = "success") => { setToast({ show: true, message, type }); setTimeout(() => setToast({ ...toast, show: false }), 3000); };
-  const openEnrollModal = (course: Course) => { setSelectedCourse(course); setShowModal(true); };
-  const handlePayment = async (courseId: number, price: number) => { try { const orderUrl = "http://127.0.0.1:8000/api/v1/create-order"; const { data } = await axios.post(orderUrl, { amount: price }); const options = { key: "rzp_test_Ru8lDcv8KvAiC0", amount: data.amount, currency: "INR", name: "iQmath Pro", description: "Lifetime Course Access", order_id: data.id, handler: async function (response: any) { alert(`Payment Successful! Payment ID: ${response.razorpay_payment_id}`); }, prefill: { name: "Student Name", email: "student@example.com", contact: "9999999999" }, theme: { color: "#87C232" } }; const rzp1 = new (window as any).Razorpay(options); rzp1.open(); } catch (error) { alert("Payment failed. Check backend console."); } };
-  const handleTrialParams = async () => { if (!selectedCourse) return; setProcessing(true); try { const token = localStorage.getItem("token"); await axios.post(`http://127.0.0.1:8000/api/v1/enroll/${selectedCourse.id}`, { type: "trial" }, { headers: { Authorization: `Bearer ${token}` } }); triggerToast("Trial Activated!"); setShowModal(false); setActiveTab("learning"); fetchData(); } catch(e){ triggerToast("Error", "error"); } finally { setProcessing(false); }};
-  const handlePasswordChange = async (e: React.FormEvent) => { e.preventDefault(); triggerToast("Password Updated!"); setSavingSettings(false); };
   const handleLogout = () => { localStorage.clear(); navigate("/"); };
 
-  if (activeTest) { /* Code Arena View (Same as before but with professional colors) */ return ( <div className="flex flex-col h-screen bg-[#F8FAFC] font-sans overflow-hidden"> <div className="h-14 bg-white border-b border-slate-200 flex items-center justify-between px-6 shadow-sm z-10"> <div className="flex items-center gap-4"> <div className="flex items-center gap-2 text-slate-800 font-extrabold text-lg"> <Code className="text-blue-600" /> iQmath <span className="text-slate-400 font-normal">Arena</span> </div> <div className="h-6 w-px bg-slate-200"></div> <h3 className="text-sm font-bold text-slate-700">{activeTest.title}</h3> </div> <div className="flex items-center gap-2"> {activeTest.problems.map((_, idx) => ( <button key={idx} onClick={() => switchQuestion(idx)} className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${idx === currentProblemIndex ? "bg-blue-600 text-white shadow-md" : "bg-slate-100 text-slate-500 hover:bg-slate-200"}`}> Q{idx + 1} </button> ))} </div> <div className="flex items-center gap-4"> <div className={`px-3 py-1.5 rounded-lg border font-mono text-sm font-bold flex items-center gap-2 ${timeLeft < 300 ? "bg-red-50 border-red-200 text-red-600 animate-pulse" : "bg-slate-50 border-slate-200 text-slate-700"}`}> <Clock size={14} /> {Math.floor(timeLeft / 60)}:{(timeLeft % 60).toString().padStart(2, "0")} </div> <button onClick={submitTest} className="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg text-xs font-bold transition-colors">Finish Test</button> </div> </div> <div className="flex flex-1 overflow-hidden p-4 gap-4"> <div className="w-[40%] flex flex-col gap-4"> <div className="flex-1 bg-white rounded-xl shadow-sm border border-slate-200 p-6 overflow-y-auto"> <div className="flex justify-between items-start mb-4 border-b border-slate-100 pb-3"> <h2 className="text-xl font-bold text-slate-800">{activeTest.problems[currentProblemIndex]?.title}</h2> <span className="bg-blue-50 text-blue-600 text-[10px] font-bold px-2 py-1 rounded border border-blue-100">MEDIUM</span> </div> <p className="text-slate-600 text-sm leading-relaxed mb-6 whitespace-pre-wrap">{activeTest.problems[currentProblemIndex]?.description || "No description available."}</p> <div className="bg-slate-50 rounded-lg p-4 border border-slate-100"> <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3">Example Case</h4> {JSON.parse(activeTest.problems[currentProblemIndex]?.test_cases || "[]").length > 0 && ( <div className="space-y-3"> <div> <div className="text-[10px] font-bold text-slate-500 mb-1">INPUT</div> <code className="block bg-white border border-slate-200 p-2 rounded text-xs font-mono text-slate-700">{JSON.parse(activeTest.problems[currentProblemIndex].test_cases)[0].input}</code> </div> <div> <div className="text-[10px] font-bold text-slate-500 mb-1">OUTPUT</div> <code className="block bg-white border border-slate-200 p-2 rounded text-xs font-mono text-slate-700">{JSON.parse(activeTest.problems[currentProblemIndex].test_cases)[0].output}</code> </div> </div> )} </div> </div> <div className="h-[200px] shrink-0 bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden relative"> <div className="absolute top-3 left-3 z-10 flex items-center gap-2"> <div className={`px-2 py-1 rounded text-[10px] font-bold text-white flex items-center gap-1 ${faceStatus === "ok" ? "bg-green-500" : "bg-red-500"}`}> <div className="w-1.5 h-1.5 bg-white rounded-full animate-pulse"></div> {faceStatus === "ok" ? "PROCTORING ACTIVE" : "WARNING"} </div> <div className="px-2 py-1 rounded bg-black/50 text-white text-[10px] font-bold">Warn: {fullScreenWarns}/3</div> </div> <video ref={videoRef} autoPlay muted className="w-full h-full object-cover transform scale-x-[-1]" /> </div> </div> <div className="w-[60%] flex flex-col gap-4"> <div className="flex-[2.5] bg-white rounded-xl shadow-sm border border-slate-200 flex flex-col overflow-hidden"> <div className="bg-slate-50 border-b border-slate-200 h-10 flex items-center justify-between px-4"> <div className="flex items-center gap-2 text-xs font-bold text-slate-600"> <Code size={14} /> Editor </div> <select value={language} onChange={(e) => setLanguage(parseInt(e.target.value))} className="bg-white border border-slate-300 text-xs rounded px-2 py-0.5 outline-none focus:border-blue-500 cursor-pointer"> {languages.map(l => <option key={l.id} value={l.id}>{l.name}</option>)} </select> </div> <div className="flex-1 pt-2"> <Editor height="100%" defaultLanguage="python" language={languages.find(l => l.id === language)?.value} theme="light" value={userCode} onChange={(val) => setUserCode(val || "")} options={{ minimap: { enabled: false }, fontSize: 14, scrollBeyondLastLine: false, padding: { top: 10 } }} /> </div> </div> <div className="flex-[1.5] flex flex-col gap-4"> <div className="flex-[1.3] bg-slate-900 rounded-xl shadow-sm border border-slate-800 flex flex-col overflow-hidden"> <div className="bg-slate-950 h-8 flex items-center px-4 border-b border-slate-800 text-[10px] font-bold text-slate-400 uppercase tracking-wider gap-2"> <Terminal size={12} /> Console Output </div> <div className="flex-1 p-4 font-mono text-xs text-green-400 overflow-y-auto whitespace-pre-wrap"> {consoleOutput} </div> </div> <div className="h-12 flex gap-3"> <button onClick={handleSave} className="flex-1 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-bold rounded-lg flex items-center justify-center gap-2 transition-all shadow-sm"> <Save size={16} /> Save Code </button> <button onClick={handleRun} className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg flex items-center justify-center gap-2 transition-all shadow-sm"> {executionStatus === "running" ? <Cpu className="animate-spin" size={16} /> : <Play size={16} />} {executionStatus === "running" ? "Running..." : "Run Code"} </button> </div> </div> </div> </div> {!isFullScreen && ( <div className="fixed inset-0 bg-slate-900/95 z-[9999] flex flex-col items-center justify-center text-center p-8"> <AlertTriangle size={64} className="text-red-500 mb-6 animate-bounce" /> <h1 className="text-3xl font-bold text-white mb-2 tracking-widest uppercase text-red-500">Test Interrupted</h1> <p className="text-slate-400 max-w-md mb-8 text-lg"> You have exited full-screen mode. This is a proctoring violation. <br/><span className="text-slate-500 text-sm">Your attempt has been logged.</span> </p> <div className="bg-red-500/10 text-red-400 px-6 py-3 rounded-lg font-mono font-bold mb-8 border border-red-500/30 text-xl"> Remaining Warnings: {2 - fullScreenWarns} </div> <button onClick={returnToFullScreen} className="bg-red-500 hover:bg-red-600 text-white px-8 py-4 rounded-xl font-bold transition-all shadow-lg shadow-red-900/20 flex items-center gap-2"> <Monitor size={20} /> RETURN TO FULL SCREEN </button> </div> )} </div> ); }
-
-  const SidebarItem = ({ icon, label, active, onClick }: any) => (
-    <button onClick={onClick} title={collapsed ? label : ""} style={{ display: "flex", alignItems: "center", justifyContent: collapsed ? "center" : "flex-start", gap: "12px", width: "100%", padding: "12px 16px", border: "none", borderRadius: "10px", background: active ? brand.cardBg : "transparent", color: active ? brand.iqBlue : brand.textLight, fontWeight: active ? "700" : "500", cursor: "pointer", transition: "all 0.2s" }} onMouseOver={(e) => { if(!active) e.currentTarget.style.color = brand.textMain; }} onMouseOut={(e) => { if(!active) e.currentTarget.style.color = brand.textLight; }}>
-      {icon} {!collapsed && <span style={{ fontSize: "15px" }}>{label}</span>}
+  const NavItem = ({ label, active, onClick, icon }: any) => (
+    <button 
+      onClick={onClick} 
+      className={`flex items-center gap-2 px-6 py-2 rounded-full font-black text-[10px] uppercase tracking-widest transition-all ${active ? "bg-black text-white shadow-md" : "text-slate-500 hover:text-black hover:bg-slate-100"}`}
+    >
+      {icon} {label}
     </button>
   );
 
-  const stats = { assigned: enrolledCourses.length, rank: Math.floor(Math.random() * 100) + 1 };
-  const AnimatedCounter = ({ value }: { value: number }) => { const [count, setCount] = useState(0); useEffect(() => { let start = 0; const end = value; const duration = 1000; const increment = end / (duration / 16); const timer = setInterval(() => { start += increment; if (start >= end) { setCount(end); clearInterval(timer); } else { setCount(Math.floor(start)); } }, 16); return () => clearInterval(timer); }, [value]); return <span>{count}</span>; };
-  const StatCard = ({ title, value, icon, color, delay }: any) => ( <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: delay * 0.2, duration: 0.5 }} whileHover={{ scale: 1.05, boxShadow: "0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04)" }} className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex-1 flex flex-col gap-3 cursor-pointer group" style={{ background: brand.cardBg, borderColor: brand.border }}> <div className="flex justify-between items-center"><span className="text-sm font-bold text-slate-500">{title}</span><div style={{ backgroundColor: `${color}15`, color }} className="p-2 rounded-lg group-hover:scale-110 transition-transform duration-300">{icon}</div></div> <div className="text-3xl font-extrabold text-slate-800"><AnimatedCounter value={typeof value === 'number' ? value : parseInt(value.replace(/\D/g,'')) || 0} />{typeof value === 'string' && value.includes('#') && <span className="text-sm text-slate-400 ml-1">Rank</span>}</div> </motion.div> );
-  const CourseCard = ({ course, type }: { course: Course, type: "enrolled" | "available" }) => ( <div style={{ background: brand.cardBg, borderRadius: "16px", border: `1px solid ${brand.border}`, overflow: "hidden", transition: "transform 0.2s, box-shadow 0.2s" }} onMouseOver={(e) => { e.currentTarget.style.transform = "translateY(-4px)"; e.currentTarget.style.boxShadow = "0 12px 20px -5px rgba(0,0,0,0.1)"; }} onMouseOut={(e) => { e.currentTarget.style.transform = "translateY(0)"; e.currentTarget.style.boxShadow = "none"; }}> <div style={{ height: "160px", background: "#E2E8F0", display: "flex", alignItems: "center", justifyContent: "center", position: "relative" }}> {course.image_url ? (<img src={course.image_url.startsWith('http') ? course.image_url : `http://127.0.0.1:8000/${course.image_url}`} alt={course.title} style={{ width: "100%", height: "100%", objectFit: "cover" }} />) : (<BookOpen size={40} color={brand.textLight} />)} {type === "enrolled" && <div style={{ position: "absolute", top: 10, right: 10, background: brand.iqGreen, color: "white", padding: "4px 10px", borderRadius: "20px", fontSize: "10px", fontWeight: "800" }}>ACTIVE</div>} </div> <div style={{ padding: "20px" }}> <h4 style={{ margin: "0 0 10px 0", fontSize: "16px", fontWeight: "700", color: brand.textMain }}>{course.title}</h4> <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "16px" }}> <span style={{ fontSize: "18px", fontWeight: "800", color: brand.iqBlue }}>₹{course.price}</span> {type === "available" ? (<button onClick={() => openEnrollModal(course)} style={{ background: brand.iqBlue, color: "white", border: "none", padding: "8px 16px", borderRadius: "8px", fontWeight: "600", cursor: "pointer", display: "flex", gap: "6px", alignItems: "center" }}><ShoppingBag size={14} /> Enroll</button>) : (<button onClick={() => navigate(`/course/${course.id}/player`)} style={{ background: brand.textMain, color: "white", border: "none", padding: "8px 16px", borderRadius: "8px", fontWeight: "600", cursor: "pointer", display: "flex", gap: "6px", alignItems: "center" }}><PlayCircle size={14} /> Resume</button>)} </div> </div> </div> );
-
   return (
-    <div style={{ display: "flex", height: "100vh", background: brand.mainBg, fontFamily: "'Inter', sans-serif" }}>
-      <aside style={{ width: collapsed ? "80px" : "260px", background: brand.cardBg, borderRight: `1px solid ${brand.border}`, padding: "24px 12px", display: "flex", flexDirection: "column", position: "fixed", height: "100vh", zIndex: 50, transition: "width 0.3s ease" }}>
-        <div style={{ marginBottom: "40px", paddingLeft: "10px", display: "flex", alignItems: "center", justifyContent: collapsed ? "center" : "space-between" }}>
-            {!collapsed && <span style={{ fontSize: "22px", fontWeight: "900", color: brand.iqBlue }}>iQmath<span style={{ color: brand.iqGreen }}>Pro</span></span>}
-            <button onClick={() => setCollapsed(!collapsed)} style={{ background: "transparent", border: "none", cursor: "pointer" }}><Menu size={24} color={brand.textMain} /></button>
-        </div>
-        <nav style={{ display: "flex", flexDirection: "column", gap: "8px", flex: 1 }}>
-          <SidebarItem icon={<LayoutDashboard size={20} strokeWidth={1.5} />} label="Home" active={activeTab === "home"} onClick={() => setActiveTab("home")} />
-          <SidebarItem icon={<BookOpen size={20} strokeWidth={1.5} />} label="My Learning" active={activeTab === "learning"} onClick={() => setActiveTab("learning")} />
-          <SidebarItem icon={<Code size={20} strokeWidth={1.5} />} label="Code Test" active={activeTab === "test"} onClick={() => setActiveTab("test")} />
-          <SidebarItem icon={<Compass size={20} strokeWidth={1.5} />} label="Explore Courses" active={activeTab === "explore"} onClick={() => setActiveTab("explore")} />
-          <SidebarItem icon={<Award size={20} strokeWidth={1.5} />} label="My Certificates" active={activeTab === "certificates"} onClick={() => setActiveTab("certificates")} />
-        </nav>
-        <button onClick={handleLogout} style={{ display: "flex", alignItems: "center", justifyContent: collapsed ? "center" : "flex-start", gap: "12px", padding: "12px 16px", borderRadius: "10px", background: "transparent", color: "#ef4444", border: "none", fontWeight: "600", cursor: "pointer", width: "100%", marginTop: "5px" }} onMouseOver={(e) => e.currentTarget.style.background = "#fef2f2"} onMouseOut={(e) => e.currentTarget.style.background = "transparent"}><LogOut size={20} strokeWidth={1.5} /> {!collapsed && "Sign Out"}</button>
-      </aside>
-
-      <main style={{ marginLeft: collapsed ? "80px" : "260px", width: `calc(100% - ${collapsed ? "80px" : "260px"})`, minHeight: "100vh", padding: "40px", transition: "margin-left 0.3s ease, width 0.3s ease" }}>
-        <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "30px" }}>
-          <h2 style={{ fontSize: "24px", fontWeight: "800", color: brand.textMain }}>{activeTab === "test" ? "Active Challenges" : "Dashboard Overview"}</h2>
-          <div className="relative">
-            <button onClick={() => setShowProfileMenu(!showProfileMenu)} style={{ width: "40px", height: "40px", borderRadius: "50%", background: brand.iqBlue, color: "white", display: "flex", alignItems: "center", justifyContent: "center", border: "none", cursor: "pointer" }}><User size={20} /></button>
-            {showProfileMenu && (
-                <div style={{ position: "absolute", right: 0, top: "50px", width: "220px", background: brand.cardBg, borderRadius: "12px", boxShadow: "0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05)", padding: "16px", zIndex: 100, border: `1px solid ${brand.border}` }}>
-                    <div style={{ marginBottom: "12px", borderBottom: `1px solid ${brand.border}`, paddingBottom: "12px" }}><p style={{ fontWeight: "700", color: brand.textMain, margin: 0 }}>{userData.name}</p><p style={{ fontSize: "12px", color: brand.textLight, margin: "4px 0 0 0", overflow: "hidden", textOverflow: "ellipsis" }}>{userData.email}</p></div>
-                    <button onClick={() => { setActiveTab("settings"); setShowProfileMenu(false); }} style={{ display: "flex", alignItems: "center", gap: "10px", width: "100%", padding: "8px", borderRadius: "6px", border: "none", background: "transparent", color: brand.textMain, cursor: "pointer", fontWeight: "500", textAlign: "left", marginBottom: "4px" }}><Settings size={16} /> Settings</button>
-                    <button onClick={handleLogout} style={{ display: "flex", alignItems: "center", gap: "10px", width: "100%", padding: "8px", borderRadius: "6px", border: "none", background: "transparent", color: "#ef4444", cursor: "pointer", fontWeight: "500", textAlign: "left" }}><LogOut size={16} /> Logout</button>
-                </div>
-            )}
+    <div className="min-h-screen bg-[#f8fafc] font-sans text-slate-900 selection:bg-black selection:text-white pb-32">
+      
+      {/* 1. TOP NAVIGATION BAR */}
+      <header className="fixed top-0 left-0 w-full h-20 bg-white/70 backdrop-blur-xl border-b border-slate-200/60 z-50 flex items-center justify-between px-10 shadow-sm">
+        
+        <div className="flex items-center gap-3 cursor-pointer" onClick={() => setActiveTab("home")}>
+          <div className="w-8 h-8 bg-black flex items-center justify-center rounded-lg shadow-lg rotate-3">
+            <Layers className="text-white" size={18} strokeWidth={2.5} />
           </div>
-        </header>
+          <span className="text-xl font-black tracking-tighter">Skill Forge<span className="text-slate-400 font-medium ml-1 text-xs uppercase">Lite</span></span>
+        </div>
 
+        <nav className="hidden lg:flex items-center gap-2 bg-slate-100/50 p-1 rounded-full border border-slate-200/40">
+          <NavItem icon={<LayoutDashboard size={14}/>} label="Home" active={activeTab === "home"} onClick={() => setActiveTab("home")} />
+          <NavItem icon={<BookOpen size={14}/>} label="My Path" active={activeTab === "learning"} onClick={() => setActiveTab("learning")} />
+          <NavItem icon={<Video size={14}/>} label="Meetings" active={activeTab === "sync"} onClick={() => setActiveTab("sync")} />
+          <NavItem icon={<Compass size={14}/>} label="Explore" active={activeTab === "explore"} onClick={() => setActiveTab("explore")} />
+        </nav>
+
+        <div className="flex items-center gap-6">
+          <div className="relative">
+            <button onClick={() => setShowProfileMenu(!showProfileMenu)} className="flex items-center gap-3 pl-2 pr-4 py-1.5 bg-white border border-slate-200 rounded-full hover:shadow-md transition-all">
+              <div className="w-8 h-8 rounded-full bg-slate-900 text-white flex items-center justify-center font-bold text-xs">{userData.initials}</div>
+              <span className="text-xs font-black hidden md:block uppercase tracking-widest">{userData.name}</span>
+            </button>
+            <AnimatePresence>
+              {showProfileMenu && (
+                <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }} className="absolute right-0 top-14 w-64 bg-white rounded-2xl shadow-2xl border border-slate-200 p-4 z-50">
+                  <div className="mb-4 border-b border-slate-100 pb-4 px-2">
+                    <p className="font-black text-slate-900">{userData.name}</p>
+                    <p className="text-xs text-slate-500 font-bold truncate">{userData.email}</p>
+                  </div>
+                  <button onClick={handleLogout} className="flex items-center gap-3 w-full p-3 rounded-xl text-rose-500 hover:bg-rose-50 font-black text-xs uppercase tracking-widest transition-colors"><LogOut size={18} /> Sign Out</button>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+        </div>
+      </header>
+
+      {/* 2. MAIN CONTENT AREA */}
+      <main className="max-w-7xl mx-auto pt-32 px-10 relative z-10">
+        
         {activeTab === "home" && (
-            <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6 }} className="flex flex-col gap-8">
-                <motion.div initial={{ x: -50, opacity: 0 }} animate={{ x: 0, opacity: 1 }} transition={{ delay: 0.2 }} className="flex justify-between items-end"><div><h1 className="text-3xl font-extrabold text-slate-800 mb-2">Welcome back, Student! 👋</h1><p className="text-slate-500 font-medium flex items-center gap-2"><Sparkles size={16} className="text-yellow-500" /> You're on a <span className="text-slate-800 font-bold">5-day learning streak</span>. Keep it up!</p></div></motion.div>
-                {enrolledCourses.length > 0 ? (
-                    <motion.div whileHover={{ y: -5, boxShadow: "0 25px 50px -12px rgba(0, 0, 0, 0.15)" }} initial={{ scale: 0.95, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ delay: 0.4 }} className="bg-gradient-to-r from-[#005EB8] to-[#004080] rounded-2xl p-8 text-white shadow-xl flex items-center justify-between relative overflow-hidden"> <div className="absolute top-0 right-0 w-64 h-64 bg-white opacity-5 rounded-full -mr-16 -mt-16 blur-2xl"></div> <div className="relative z-10 w-full max-w-lg"> <div className="flex items-center gap-3 mb-4 text-blue-200 text-sm font-bold uppercase tracking-wider"><Zap size={16} /> Current Focus</div> <h2 className="text-2xl font-bold mb-6">{enrolledCourses[0].title}</h2> <div className="w-full bg-blue-900/50 rounded-full h-3 mb-4 overflow-hidden"><motion.div initial={{ width: 0 }} animate={{ width: "35%" }} transition={{ duration: 1.5, ease: "easeOut", delay: 0.6 }} className="h-full bg-[#87C232] rounded-full"></motion.div></div> <div className="flex justify-between text-sm font-medium opacity-90"><span>35% Completed</span><span>4/12 Modules</span></div> </div> <motion.button initial={{ x: 50, opacity: 0 }} animate={{ x: 0, opacity: 1 }} transition={{ delay: 0.8 }} whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }} onClick={() => navigate(`/course/${enrolledCourses[0].id}/player`)} className="relative z-10 bg-white text-[#005EB8] px-8 py-3 rounded-xl font-bold flex items-center gap-2 shadow-lg">Resume <ChevronRight size={18} /></motion.button> </motion.div>
-                ) : ( <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="bg-white p-10 rounded-2xl border border-dashed border-slate-300 text-center" style={{ background: brand.cardBg, borderColor: brand.border }}><p className="text-slate-400">Enroll in a course to track your progress here.</p></motion.div> )}
-                <div className="grid grid-cols-3 gap-6"> <StatCard title="Courses Enrolled" value={stats.assigned} icon={<BookCheck size={24} />} color={brand.iqBlue} delay={1} /> <StatCard title="Certificates Earned" value={enrolledCourses.length} icon={<Award size={24} />} color={brand.iqGreen} delay={1.2} /> <StatCard title="Leaderboard Rank" value={`#${stats.rank}`} icon={<Trophy size={24} />} color="#EAB308" delay={1.4} /> </div>
-            </motion.div>
+          <div className="flex flex-col gap-12">
+            
+            <div>
+              <h1 className="text-5xl font-black tracking-tight text-black flex items-center gap-4">Welcome back, {userData.name} <span className="w-12 h-1 bg-black rounded-full" /></h1>
+              <p className="text-slate-500 font-bold text-sm mt-2 uppercase tracking-widest leading-relaxed">System operational. Curriculum synchronized.</p>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-10">
+              
+              {/* My Path Section */}
+              <div className="bg-white border border-slate-200/60 rounded-[3rem] p-10 shadow-sm">
+                <div className="flex justify-between items-center mb-10">
+                  <h3 className="font-black text-2xl tracking-tighter flex items-center gap-3"><BookOpen size={24} className="text-slate-400" /> Current Path</h3>
+                  <button onClick={() => setActiveTab("learning")} className="text-[10px] font-black bg-slate-100 border border-slate-200 px-4 py-2 rounded-full uppercase tracking-widest hover:bg-slate-200 transition-all shadow-sm">View Path</button>
+                </div>
+                
+                <div className="space-y-4">
+                  {enrolledCourses.length > 0 ? enrolledCourses.slice(0, 2).map((c, i) => (
+                    <div key={i} className="bg-slate-50 border border-slate-100 rounded-3xl p-6 flex flex-col md:flex-row md:items-center justify-between gap-6 hover:bg-white hover:border-slate-300 transition-all shadow-sm">
+                      <div className="flex items-center gap-5">
+                          <div className="w-12 h-12 bg-black rounded-2xl flex items-center justify-center text-white shadow-lg"><BookOpen size={20} /></div>
+                          <div>
+                            <h4 className="font-black text-base text-slate-900 leading-tight mb-1">{c.title}</h4>
+                            <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Lite Edition Module</span>
+                          </div>
+                      </div>
+                      <button onClick={() => navigate(`/course/${c.id}/player`)} className="bg-black text-white px-6 py-3 rounded-xl font-black text-xs uppercase tracking-widest active:scale-95 transition-all">Resume</button>
+                    </div>
+                  )) : (
+                    <div className="py-20 text-center border-2 border-dashed border-slate-100 rounded-3xl">
+                      <p className="text-sm font-bold text-slate-400">No active path. Enroll to begin.</p>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Sync Sessions Section */}
+              <div className="bg-slate-900 rounded-[3rem] p-10 shadow-2xl relative overflow-hidden group">
+                  <div className="absolute top-[-20%] right-[-10%] w-[60%] h-[60%] bg-emerald-500/10 rounded-full blur-[80px] pointer-events-none" />
+                  
+                  <div className="flex justify-between items-center mb-10 relative z-10">
+                    <h3 className="font-black text-2xl tracking-tighter text-white flex items-center gap-3"><Video size={24} className="text-emerald-400" /> Sync Sessions</h3>
+                    <button onClick={() => setActiveTab("sync")} className="text-[10px] font-black bg-white/10 border border-white/20 text-white px-4 py-2 rounded-full uppercase tracking-widest hover:bg-white/20 transition-all">All Streams</button>
+                  </div>
+
+                  <div className="space-y-4 relative z-10">
+                    {meetings.length > 0 ? meetings.slice(0, 2).map((m, i) => (
+                      <div key={i} className="bg-white/5 border border-white/10 rounded-3xl p-6 hover:bg-white/10 transition-all">
+                        <div className="flex items-center gap-3 mb-4">
+                          <Clock size={16} className="text-emerald-400" />
+                          <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">{new Date(m.start_time).toLocaleString()}</span>
+                        </div>
+                        <h4 className="text-lg font-black tracking-tight text-white mb-4">{m.title}</h4>
+                        <a href={m.meeting_link} target="_blank" rel="noreferrer" className="flex items-center justify-center gap-2 w-full bg-emerald-500 text-black font-black text-[10px] uppercase tracking-widest py-3 rounded-xl hover:bg-emerald-400 transition-all shadow-lg active:scale-95">
+                          <LinkIcon size={14} /> Connect to Stream
+                        </a>
+                      </div>
+                    )) : (
+                      <div className="py-20 text-center border-2 border-dashed border-white/10 rounded-3xl">
+                        <p className="text-sm font-bold text-slate-500 italic">No synchronized sessions available.</p>
+                      </div>
+                    )}
+                  </div>
+              </div>
+
+            </div>
+          </div>
         )}
 
-        {/* ... (Other Tabs follow similar theme logic) ... */}
-        {activeTab === "learning" && <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))", gap: "24px" }}>{enrolledCourses.map(c => <CourseCard key={c.id} course={c} type="enrolled" />)}</div>}
-        {activeTab === "explore" && <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))", gap: "24px" }}>{availableCourses.map(c => <CourseCard key={c.id} course={c} type="available" />)}</div>}
-        {activeTab === "test" && ( <div style={{ display: "grid", gap: "20px" }}> {codeTests.length === 0 ? <p>No active challenges available.</p> : codeTests.map(test => ( <div key={test.id} style={{ background: brand.cardBg, padding: "25px", borderRadius: "12px", border: `1px solid ${brand.border}`, display: "flex", justifyContent: "space-between", alignItems: "center" }}> <div><h3 style={{ margin: 0, fontSize: "18px", color: brand.textMain }}>{test.title}</h3><p style={{ margin: "5px 0", color: brand.textLight }}>Duration: {test.time_limit} Mins</p></div> <button onClick={() => setShowPassKeyModal(test.id)} style={{ background: brand.iqBlue, color: "white", border: "none", padding: "10px 20px", borderRadius: "8px", cursor: "pointer", fontWeight: "bold" }}>Start Test</button> </div> ))} </div> )}
-        {activeTab === "certificates" && ( <div style={{ animation: "fadeIn 0.3s ease" }}> <h3 style={{ fontSize: "20px", fontWeight: "700", marginBottom: "24px", color: brand.textMain }}>Your Credentials</h3> {enrolledCourses.length > 0 ? ( <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(350px, 1fr))", gap: "24px" }}> {enrolledCourses.map(course => ( <div key={course.id} style={{ background: brand.cardBg, borderRadius: "16px", border: `1px solid ${brand.border}`, overflow: "hidden", display: "flex", flexDirection: "column", transition: "transform 0.2s" }} onMouseOver={e => e.currentTarget.style.transform = "translateY(-4px)"} onMouseOut={e => e.currentTarget.style.transform = "translateY(0)"}> <div style={{ height: "200px", background: brand.mainBg, position: "relative", borderBottom: `1px solid ${brand.border}`, display: "flex", alignItems: "center", justifyContent: "center" }}> <div style={{ width: "80%", height: "80%", background: "white", border: "4px double #e2e8f0", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", boxShadow: "0 4px 6px -1px rgba(0,0,0,0.1)" }}> <Award size={32} color={brand.iqGreen} style={{ marginBottom: "8px" }} /> <div style={{ fontSize: "8px", fontWeight: "700", color: brand.iqBlue, letterSpacing: "1px" }}>CERTIFICATE OF COMPLETION</div> <div style={{ fontSize: "14px", fontWeight: "800", color: brand.textMain, marginTop: "8px", textAlign: "center", padding: "0 10px" }}>{course.title}</div> </div> </div> <div style={{ padding: "20px" }}> <button onClick={() => handleDownloadCertificate(course.id, course.title)} disabled={downloadingId === course.id} style={{ width: "100%", padding: "12px", background: brand.iqBlue, color: "white", border: "none", borderRadius: "10px", fontWeight: "700", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", opacity: downloadingId === course.id ? 0.7 : 1 }}> <Download size={18} /> {downloadingId === course.id ? "Generating PDF..." : "Download PDF"} </button> </div> </div> ))} </div> ) : ( <div style={{ textAlign: "center", padding: "60px", background: brand.cardBg, borderRadius: "16px", border: `2px dashed ${brand.border}` }}> <Award size={48} color="#cbd5e1" style={{ marginBottom: "20px" }} /> <h3 style={{ color: brand.textLight }}>No certificates earned yet</h3> </div> )} </div> )}
-        {activeTab === "settings" && ( <div style={{ maxWidth: "600px", margin: "0 auto", background: brand.cardBg, padding: "40px", borderRadius: "12px", border: `1px solid ${brand.border}` }}> <h3>Security Settings</h3> <form onSubmit={handlePasswordChange}> <input type="password" required minLength={6} value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="New Password" style={{ width: "100%", padding: "10px", marginBottom: "15px", borderRadius: "8px", border: `1px solid ${brand.border}`, background: "white" }} /> <button type="submit" disabled={savingSettings} style={{ padding: "10px 20px", background: brand.iqBlue, color: "white", border: "none", borderRadius: "8px", cursor: "pointer" }}>Update Password</button> </form> </div> )}
+        {/* Other Tabs (Learning, Sync, Explore) simplified similarly... */}
+        {activeTab === "learning" && (
+            <div className="pb-20">
+                <h2 className="text-3xl font-black mb-10 tracking-tight">System Path</h2>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+                    {enrolledCourses.map(c => (
+                        <div key={c.id} className="bg-white border border-slate-200/60 rounded-[2.5rem] p-8 shadow-sm flex flex-col h-full hover:shadow-md transition-shadow">
+                            <div className="h-40 bg-slate-50 rounded-2xl mb-8 flex items-center justify-center border border-slate-100 text-slate-200">
+                                <BookOpen size={48} />
+                            </div>
+                            <h3 className="text-xl font-black mb-2 tracking-tight">{c.title}</h3>
+                            <p className="text-sm text-slate-500 font-bold mb-8 flex-1 leading-relaxed">{c.description || "Core architecture curriculum."}</p>
+                            <button onClick={() => navigate(`/course/${c.id}/player`)} className="w-full bg-black text-white font-black text-xs uppercase tracking-widest py-4 rounded-xl flex items-center justify-center gap-2 active:scale-95 transition-all shadow-xl shadow-black/10">
+                                <PlayCircle size={18} /> Resume Journey
+                            </button>
+                        </div>
+                    ))}
+                </div>
+            </div>
+        )}
+
+        {activeTab === "sync" && (
+            <div className="pb-20">
+                <StudentMeetings />
+            </div>
+        )}
+
+        {activeTab === "explore" && (
+            <div className="pb-20">
+                <h2 className="text-3xl font-black mb-10 tracking-tight text-black">New Architecture</h2>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+                    {availableCourses.map(c => (
+                        <div key={c.id} className="bg-white border border-slate-200/60 rounded-[2.5rem] p-8 shadow-sm flex flex-col h-full">
+                            <div className="h-40 bg-slate-50 rounded-2xl mb-8 flex items-center justify-center border border-slate-100 text-slate-200"><Compass size={48} /></div>
+                            <h3 className="text-xl font-black mb-2 tracking-tight">{c.title}</h3>
+                            <p className="text-sm text-slate-500 font-bold mb-8 flex-1 leading-relaxed line-clamp-2">{c.description}</p>
+                            <button onClick={() => navigate(`/course/${c.id}/player`)} className="w-full border-2 border-black text-black font-black text-xs uppercase tracking-widest py-4 rounded-xl hover:bg-black hover:text-white transition-all active:scale-95">Enroll Now</button>
+                        </div>
+                    ))}
+                </div>
+            </div>
+        )}
+
       </main>
 
-      {showPassKeyModal && ( <div style={{ position: "fixed", top: 0, left: 0, right: 0, bottom: 0, background: "rgba(0,0,0,0.6)", zIndex: 100, display: "flex", alignItems: "center", justifyContent: "center" }}> <div style={{ background: "white", padding: "30px", borderRadius: "16px", width: "400px" }}> <h3>Enter Pass Key</h3> <input type="password" value={passKeyInput} onChange={e => setPassKeyInput(e.target.value)} placeholder="Ask instructor for key..." style={{ width: "100%", padding: "12px", margin: "15px 0", borderRadius: "8px", border: "1px solid #ccc" }} /> <button onClick={handleStartTest} style={{ width: "100%", padding: "12px", background: brand.iqBlue, color: "white", border: "none", borderRadius: "8px", cursor: "pointer" }}>Verify & Start</button> <button onClick={() => setShowPassKeyModal(null)} style={{ width: "100%", padding: "10px", marginTop: "10px", background: "none", border: "none", cursor: "pointer" }}>Cancel</button> </div> </div> )}
-      {toast.show && ( <div style={{ position: "fixed", top: "20px", right: "20px", zIndex: 9999, background: "white", padding: "16px 24px", borderRadius: "12px", boxShadow: "0 10px 30px -5px rgba(0,0,0,0.15)", borderLeft: `6px solid ${toast.type === "success" ? brand.iqGreen : "#ef4444"}`, display: "flex", alignItems: "center", gap: "12px" }}> {toast.type === "success" ? <CheckCircle size={24} color={brand.iqGreen} /> : <AlertCircle size={24} color="#ef4444" />} <div><h4 style={{ margin: "0" }}>{toast.type === "success" ? "Success" : "Error"}</h4><p style={{ margin: 0, fontSize: "13px" }}>{toast.message}</p></div> </div> )}
-      {showModal && selectedCourse && ( <div style={{ position: "fixed", top: 0, left: 0, right: 0, bottom: 0, background: "rgba(0,0,0,0.6)", zIndex: 100, display: "flex", alignItems: "center", justifyContent: "center", backdropFilter: "blur(5px)" }}> <div style={{ background: "white", width: "450px", borderRadius: "20px", padding: "30px", position: "relative", boxShadow: "0 25px 50px -12px rgba(0,0,0,0.25)" }}> <button onClick={() => setShowModal(false)} style={{ position: "absolute", top: "20px", right: "20px", background: "none", border: "none", cursor: "pointer" }}><X size={24} color="#94a3b8" /></button> <h2 style={{ margin: "0 0 5px 0", fontSize: "22px", color: brand.textMain }}>Unlock Course</h2> <p style={{ margin: "0 0 25px 0", color: "#64748b" }}>{selectedCourse.title}</p> <div style={{ border: `2px solid ${brand.iqGreen}`, borderRadius: "12px", padding: "20px", background: "#f0fdf4", position: "relative", marginBottom: "25px" }}> <div style={{ position: "absolute", top: "-12px", right: "20px", background: brand.iqGreen, color: "white", fontSize: "11px", fontWeight: "800", padding: "4px 12px", borderRadius: "20px", textTransform: "uppercase" }}>Recommended</div> <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "10px" }}> <Clock size={24} color={brand.iqGreen} /> <h3 style={{ margin: 0, fontSize: "18px", color: "#166534" }}>Start 7-Day Free Trial</h3> </div> <p style={{ fontSize: "13px", color: "#15803d", margin: "0 0 15px 0", lineHeight: "1.5" }}>Get full access to all modules and assignments for 7 days. No credit card required. No commitment.</p> <button onClick={handleTrialParams} disabled={processing} style={{ width: "100%", padding: "12px", background: brand.iqGreen, color: "white", border: "none", borderRadius: "8px", fontWeight: "700", cursor: "pointer", fontSize: "15px", boxShadow: "0 4px 6px -1px rgba(135, 194, 50, 0.4)" }}> {processing ? "Activating..." : "Start Free Trial"} </button> </div> <div style={{ display: "flex", alignItems: "center", gap: "15px", margin: "0 0 25px 0" }}> <div style={{ flex: 1, height: "1px", background: "#e2e8f0" }}></div><span style={{ fontSize: "12px", fontWeight: "700", color: "#94a3b8" }}>OR</span><div style={{ flex: 1, height: "1px", background: "#e2e8f0" }}></div> </div> <button onClick={() => handlePayment(selectedCourse.id, 599)} className="w-full py-3 rounded-xl border border-slate-200 font-bold text-slate-700 flex items-center justify-center gap-2 hover:bg-slate-50 transition-all"> <CreditCard size={20} /> Buy Lifetime Access for ₹599 </button> </div> </div> )}
     </div>
   );
 };

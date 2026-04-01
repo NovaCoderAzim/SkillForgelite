@@ -1,182 +1,449 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import axios from "axios";
-import { Trash2, User, Search, AlertCircle, X, Calendar, BookOpen } from "lucide-react";
+import { Search, ChevronDown, ChevronUp, CheckCircle, Calendar, Shield, Edit, Eye, EyeOff, Save, X, Plus, BookOpen, AlertCircle, UploadCloud } from "lucide-react";
+import { motion, AnimatePresence } from "framer-motion";
+
+interface CourseEnrollment {
+  title: string;
+  tier: "Paid" | "Free";
+  days_left: number | null;
+}
 
 interface Student {
   id: number;
   full_name: string;
   email: string;
   joined_at: string;
-  enrolled_courses: string[];
+  status: "Active" | "Suspended";
+  temp_password?: string;
+  enrolled_courses: CourseEnrollment[];
 }
 
 const StudentManagement = () => {
+  const [activeTab, setActiveTab] = useState("Directory");
   const [students, setStudents] = useState<Student[]>([]);
+  const [courses, setCourses] = useState<{ id: number, title: string }[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
-  
-  // Delete Modal State
-  const [studentToDelete, setStudentToDelete] = useState<Student | null>(null);
+  const [expandedRow, setExpandedRow] = useState<number | null>(null);
 
-  // 🎨 THEME
-  const brand = { 
-    blue: "#005EB8", 
-    textMain: "#1e293b", 
-    textLight: "#64748b",
-    cardBg: "#F8FAFC",
-    border: "#cbd5e1",
-    danger: "#ef4444"
+  // Editing State
+  const [editingNameId, setEditingNameId] = useState<number | null>(null);
+  const [editNameValue, setEditNameValue] = useState("");
+
+  // Password State
+  const [showPasswordMap, setShowPasswordMap] = useState<Record<number, boolean>>({});
+  const [resettingPassId, setResettingPassId] = useState<number | null>(null);
+  const [newPasswordValue, setNewPasswordValue] = useState("");
+
+  // Provisioning Form
+  const [newStudent, setNewStudent] = useState({ name: "", email: "", tempPass: "", assignCourse: "none" });
+
+  // Bulk Upload State
+  const [csvContent, setCsvContent] = useState("");
+  const [bulkProcessing, setBulkProcessing] = useState(false);
+
+  const [toast, setToast] = useState({ show: false, msg: "", type: "success" });
+  const triggerToast = (msg: string, type: "success" | "error" = "success") => {
+    setToast({ show: true, msg, type });
+    setTimeout(() => setToast({ show: false, msg: "", type }), 2500);
   };
 
   useEffect(() => {
-    fetchStudents();
+    fetchData();
   }, []);
 
-  const fetchStudents = async () => {
+  const fetchData = async () => {
     try {
       const token = localStorage.getItem("token");
-      // Assuming you have/will add this endpoint. 
-      // If not, it will just return empty for now without breaking the UI.
-      const res = await axios.get("http://127.0.0.1:8000/api/v1/admin/students", {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      setStudents(res.data);
-    } catch (err) {
-      console.error("Failed to load students", err);
-      // Mock data for demonstration if backend is empty
-      setStudents([
-        { id: 1, full_name: "Demo Student", email: "demo@college.edu", joined_at: "2023-12-01", enrolled_courses: ["Python Mastery", "Java Basics"] }
+      const [resStudents, resCourses] = await Promise.all([
+        axios.get("http://127.0.0.1:8000/api/v1/admin/students", { headers: { Authorization: `Bearer ${token}` } }),
+        axios.get("http://127.0.0.1:8000/api/v1/courses", { headers: { Authorization: `Bearer ${token}` } })
       ]);
+      setStudents(resStudents.data);
+      setCourses(resCourses.data);
+    } catch (err) {
+      console.error("Failed to load CRM data", err);
+      triggerToast("Lost connection to database", "error");
     } finally {
       setLoading(false);
     }
   };
 
-  const handleDelete = async () => {
-    if (!studentToDelete) return;
+  // --- ACTIONS ---
+  const handleAddStudent = async (e: React.FormEvent) => {
+    e.preventDefault();
     try {
       const token = localStorage.getItem("token");
-      await axios.delete(`http://127.0.0.1:8000/api/v1/admin/students/${studentToDelete.id}`, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      setStudents(students.filter(s => s.id !== studentToDelete.id));
-      setStudentToDelete(null);
-      alert("Student removed successfully.");
+      const res = await axios.post("http://127.0.0.1:8000/api/v1/admin/admit-student", {
+        full_name: newStudent.name,
+        email: newStudent.email,
+        password: newStudent.tempPass || null,
+        course_ids: newStudent.assignCourse === "none" ? [] : [parseInt(newStudent.assignCourse)]
+      }, { headers: { Authorization: `Bearer ${token}` } });
+
+      const generatedPassword = res.data.temp_password || newStudent.tempPass;
+      triggerToast(`Account securely provisioned for ${newStudent.name}. Password: ${generatedPassword}`, "success");
+      setNewStudent({ name: "", email: "", tempPass: "", assignCourse: "none" });
+      fetchData(); // Refresh list
     } catch (err) {
-      alert("Failed to remove student.");
+      console.error(err);
+      triggerToast("Failed to create student profile.", "error");
     }
   };
 
-  const filteredStudents = students.filter(s => 
-    s.full_name.toLowerCase().includes(searchTerm.toLowerCase()) || 
+  const handleBulkUpload = async () => {
+    if (!csvContent.trim()) return triggerToast("Please paste CSV content first", "error");
+    setBulkProcessing(true);
+
+    const lines = csvContent.split("\n").filter(l => l.trim() !== "");
+    // Assumption: Format is Name, Email, Password (optional)
+    let successCount = 0;
+    const token = localStorage.getItem("token");
+
+    for (let i = 0; i < lines.length; i++) {
+      const parts = lines[i].split(",").map(s => s.trim());
+      if (parts.length < 2) continue; // Skip invalid lines
+
+      const [name, email, pass] = parts;
+      try {
+        await axios.post("http://127.0.0.1:8000/api/v1/admin/admit-student", {
+          full_name: name,
+          email: email,
+          password: pass || null,
+          course_ids: [] // Bulk defaults to 0 courses logically, Instructor assigns later or handles differently
+        }, { headers: { Authorization: `Bearer ${token}` } });
+        successCount++;
+      } catch (e) { console.error(`Failed to admit ${email}`); }
+    }
+
+    setBulkProcessing(false);
+    setCsvContent("");
+    triggerToast(`Successfully onboarded ${successCount} out of ${lines.length} students.`, "success");
+    fetchData();
+  };
+
+  const toggleSuspend = async (s: Student) => {
+    try {
+      const token = localStorage.getItem("token");
+      const newStatus = s.status === "Active" ? "Suspended" : "Active";
+      await axios.patch(`http://127.0.0.1:8000/api/v1/admin/students/${s.id}/status`, { status: newStatus }, { headers: { Authorization: `Bearer ${token}` } });
+      setStudents(students.map(st => st.id === s.id ? { ...st, status: newStatus } : st));
+      triggerToast(`${s.full_name} is now ${newStatus}.`, "success");
+    } catch (err) {
+      triggerToast("Status update failed.", "error");
+    }
+  };
+
+  const saveUpdatedName = async (s: Student) => {
+    if (!editNameValue.trim()) return;
+    try {
+      const token = localStorage.getItem("token");
+      await axios.patch(`http://127.0.0.1:8000/api/v1/admin/students/${s.id}/name`, { full_name: editNameValue }, { headers: { Authorization: `Bearer ${token}` } });
+      setStudents(students.map(st => st.id === s.id ? { ...st, full_name: editNameValue } : st));
+      setEditingNameId(null);
+      triggerToast("Name updated.", "success");
+    } catch (err) {
+      triggerToast("Failed to rename student.", "error");
+    }
+  };
+
+  const saveNewPassword = async (s: Student) => {
+    if (!newPasswordValue.trim()) return;
+    try {
+      const token = localStorage.getItem("token");
+      await axios.patch(`http://127.0.0.1:8000/api/v1/admin/students/${s.id}/reset-password`, { password: newPasswordValue }, { headers: { Authorization: `Bearer ${token}` } });
+      setStudents(students.map(st => st.id === s.id ? { ...st, temp_password: newPasswordValue } : st));
+      setResettingPassId(null);
+      setShowPasswordMap({ ...showPasswordMap, [s.id]: true });
+      triggerToast("Password reset successfully.", "success");
+    } catch (err) {
+      triggerToast("Password reset failed.", "error");
+    }
+  };
+
+  const filteredStudents = students.filter(s =>
+    s.full_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
     s.email.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
   return (
-    <div style={{ padding: "40px", maxWidth: "1200px", margin: "0 auto" }}>
-      
-      {/* HEADER */}
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "30px" }}>
-        <div>
-          <h1 style={{ fontSize: "28px", fontWeight: "800", color: brand.textMain, margin: 0 }}>Student Management</h1>
-          <p style={{ color: brand.textLight, marginTop: "5px" }}>Manage enrollments and remove users.</p>
+    <div className="flex flex-col md:flex-row gap-10 font-sans mt-4 max-w-[1400px] w-full mx-auto pb-20">
+      {/* SIDEBAR NAVIGATION */}
+      <div className="w-full md:w-64 shrink-0">
+        <div className="mb-10">
+          <h1 className="text-4xl font-black text-black tracking-tight">CRM</h1>
+          <p className="text-gray-700 font-bold mt-1 text-sm">Manage absolute student access.</p>
         </div>
-        
-        {/* Search Bar */}
-        <div style={{ position: "relative", width: "300px" }}>
-            <Search size={18} style={{ position: "absolute", left: "12px", top: "12px", color: brand.textLight }} />
-            <input 
-              type="text" 
-              placeholder="Search students..." 
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              style={{ 
-                width: "100%", padding: "10px 10px 10px 40px", borderRadius: "10px", 
-                border: `1px solid ${brand.border}`, outline: "none", fontSize: "14px" 
-              }} 
-            />
-        </div>
+
+        <nav className="flex flex-col gap-3">
+          {["Directory", "Single Onboarding", "Bulk Import"].map((tab) => (
+            <button
+              key={tab}
+              onClick={() => setActiveTab(tab)}
+              className={`flex items-center gap-3 px-5 py-3.5 rounded-xl font-extrabold transition-all text-sm tracking-wide border-2 ${activeTab === tab ? "bg-black text-white border-black shadow-xl" : "bg-white text-gray-800 border-gray-200 hover:border-black hover:shadow-md"}`}
+            >
+              {tab === "Directory" ? <BookOpen size={20} /> : tab === "Single Onboarding" ? <Plus size={20} /> : <UploadCloud size={20} />}
+              {tab}
+            </button>
+          ))}
+        </nav>
       </div>
 
-      {/* TABLE CARD */}
-      <div style={{ background: brand.cardBg, borderRadius: "16px", border: `1px solid ${brand.border}`, overflow: "hidden", boxShadow: "0 4px 6px -1px rgba(0,0,0,0.02)" }}>
-        <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left" }}>
-          <thead>
-            <tr style={{ borderBottom: `1px solid ${brand.border}`, color: brand.textLight, fontSize: "12px", textTransform: "uppercase" }}>
-              <th style={{ padding: "20px", fontWeight: "700" }}>Student Name</th>
-              <th style={{ padding: "20px", fontWeight: "700" }}>Joined Date</th>
-              <th style={{ padding: "20px", fontWeight: "700" }}>Enrolled Courses</th>
-              <th style={{ padding: "20px", fontWeight: "700", textAlign: "right" }}>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {loading ? (
-              <tr><td colSpan={4} style={{ padding: "40px", textAlign: "center", color: brand.textLight }}>Loading data...</td></tr>
-            ) : filteredStudents.length === 0 ? (
-              <tr><td colSpan={4} style={{ padding: "40px", textAlign: "center", color: brand.textLight }}>No students found.</td></tr>
-            ) : (
-              filteredStudents.map(student => (
-                <tr key={student.id} style={{ borderBottom: `1px solid ${brand.border}`, background: "white", transition: "background 0.2s" }} onMouseOver={(e) => e.currentTarget.style.background = "#f8fafc"} onMouseOut={(e) => e.currentTarget.style.background = "white"}>
-                  <td style={{ padding: "20px" }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-                      <div style={{ width: "36px", height: "36px", borderRadius: "50%", background: "#e0f2fe", color: brand.blue, display: "flex", alignItems: "center", justifyContent: "center" }}>
-                        <User size={18} />
-                      </div>
-                      <div>
-                        <div style={{ fontWeight: "700", color: brand.textMain }}>{student.full_name}</div>
-                        <div style={{ fontSize: "12px", color: brand.textLight }}>{student.email}</div>
-                      </div>
-                    </div>
-                  </td>
-                  <td style={{ padding: "20px", color: brand.textLight, fontSize: "14px" }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                      <Calendar size={14} /> {student.joined_at || "N/A"}
-                    </div>
-                  </td>
-                  <td style={{ padding: "20px" }}>
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
-                      {student.enrolled_courses.length > 0 ? student.enrolled_courses.map((c, i) => (
-                        <span key={i} style={{ fontSize: "11px", background: "#f1f5f9", padding: "4px 8px", borderRadius: "4px", color: brand.textMain, border: `1px solid ${brand.border}` }}>
-                          {c}
-                        </span>
-                      )) : <span style={{ fontSize: "12px", color: brand.textLight, fontStyle: "italic" }}>Not enrolled</span>}
-                    </div>
-                  </td>
-                  <td style={{ padding: "20px", textAlign: "right" }}>
-                    <button 
-                      onClick={() => setStudentToDelete(student)}
-                      style={{ padding: "8px", background: "#fef2f2", color: brand.danger, border: "1px solid #fee2e2", borderRadius: "8px", cursor: "pointer", transition: "all 0.2s" }}
-                      title="Remove Student"
-                    >
-                      <Trash2 size={16} />
-                    </button>
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
-
-      {/* CONFIRMATION MODAL */}
-      {studentToDelete && (
-        <div style={{ position: "fixed", top: 0, left: 0, right: 0, bottom: 0, background: "rgba(15, 23, 42, 0.6)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 100, backdropFilter: "blur(2px)" }}>
-          <div style={{ background: "white", padding: "30px", borderRadius: "16px", width: "400px", boxShadow: "0 20px 25px -5px rgba(0,0,0,0.1)", textAlign: "center" }}>
-            <div style={{ width: "50px", height: "50px", background: "#fef2f2", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", margin: "0 auto 20px auto" }}>
-              <AlertCircle size={28} color={brand.danger} />
-            </div>
-            <h3 style={{ margin: "0 0 10px 0", color: brand.textMain, fontSize: "20px", fontWeight: "800" }}>Remove Student?</h3>
-            <p style={{ color: brand.textLight, fontSize: "14px", marginBottom: "24px", lineHeight: "1.5" }}>
-              Are you sure you want to remove <strong>{studentToDelete.full_name}</strong>? This action cannot be undone.
-            </p>
-            <div style={{ display: "flex", gap: "12px" }}>
-              <button onClick={() => setStudentToDelete(null)} style={{ flex: 1, padding: "12px", background: "white", border: `1px solid ${brand.border}`, borderRadius: "8px", fontWeight: "700", color: brand.textLight, cursor: "pointer" }}>Cancel</button>
-              <button onClick={handleDelete} style={{ flex: 1, padding: "12px", background: brand.danger, border: "none", borderRadius: "8px", fontWeight: "700", color: "white", cursor: "pointer" }}>Yes, Remove</button>
-            </div>
+      {/* MAIN CONTENT AREA */}
+      <div className="flex-1 min-w-0">
+        {loading ? (
+          <div className="h-64 flex items-center justify-center">
+            <div className="animate-spin rounded-full h-10 w-10 border-b-4 border-black"></div>
           </div>
-        </div>
-      )}
+        ) : (
+          <>
+            {/* DIRECTORY TAB */}
+            {activeTab === "Directory" && (
+              <div className="animate-in fade-in slide-in-from-bottom-4 duration-500">
+                <div className="bg-white rounded-2xl border-2 border-gray-200 shadow-sm overflow-hidden flex flex-col min-h-[75vh]">
+                  {/* Search Header */}
+                  <div className="p-6 border-b-2 border-gray-100 bg-white sticky top-0 z-10">
+                    <div className="relative max-w-md">
+                      <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-black font-extrabold" size={20} />
+                      <input
+                        type="text"
+                        placeholder="Search absolute directory by name or email..."
+                        value={searchTerm}
+                        onChange={(e) => setSearchTerm(e.target.value)}
+                        className="w-full pl-12 pr-4 py-3.5 bg-gray-50 border-2 border-gray-300 rounded-xl text-sm font-bold text-black placeholder-gray-500 outline-none focus:border-black focus:ring-1 focus:ring-black transition-all shadow-inner"
+                      />
+                    </div>
+                  </div>
 
+                  {/* List Container */}
+                  <div className="flex-1 overflow-y-auto w-full">
+                    {filteredStudents.length === 0 ? (
+                      <div className="flex flex-col items-center justify-center h-48 text-gray-500">
+                        <BookOpen size={40} className="mb-4 text-gray-300" />
+                        <p className="font-extrabold text-lg text-black">No students matched.</p>
+                      </div>
+                    ) : (
+                      <div className="flex flex-col w-full">
+                        {filteredStudents.map((s, idx) => (
+                          <div key={s.id} className={`group flex flex-col w-full ${idx !== filteredStudents.length - 1 ? 'border-b-2 border-gray-100' : ''}`}>
+
+                            {/* ROw Header */}
+                            <div
+                              onClick={() => setExpandedRow(expandedRow === s.id ? null : s.id)}
+                              className={`grid grid-cols-12 gap-4 px-6 py-5 items-center cursor-pointer transition-colors ${expandedRow === s.id ? 'bg-gray-100' : 'hover:bg-gray-50'}`}
+                            >
+                              <div className="col-span-8 flex items-center gap-5">
+                                <div className="w-12 h-12 rounded-full bg-white flex items-center justify-center font-black text-black border-2 border-gray-300 shrink-0 shadow-sm text-lg">
+                                  {s.full_name.charAt(0).toUpperCase()}
+                                </div>
+                                <div onClick={(e) => e.stopPropagation()}>
+                                  {editingNameId === s.id ? (
+                                    <div className="flex items-center gap-3 mb-1">
+                                      <input value={editNameValue} onChange={e => setEditNameValue(e.target.value)} className="border-2 border-gray-300 rounded-md px-3 py-1 text-sm font-bold text-black outline-none focus:border-black shadow-sm" autoFocus />
+                                      <button onClick={() => saveUpdatedName(s)} className="text-white bg-green-500 hover:bg-green-600 p-1.5 rounded-md shadow-sm transition-colors"><Save size={16} /></button>
+                                      <button onClick={() => setEditingNameId(null)} className="text-white bg-red-500 hover:bg-red-600 p-1.5 rounded-md shadow-sm transition-colors"><X size={16} /></button>
+                                    </div>
+                                  ) : (
+                                    <div className="font-extrabold text-black flex items-center gap-3 text-lg tracking-tight">
+                                      {s.full_name}
+                                      <button onClick={(e) => { e.stopPropagation(); setEditNameValue(s.full_name); setEditingNameId(s.id); }} className="text-gray-400 hover:text-black transition-colors opacity-0 group-hover:opacity-100"><Edit size={16} /></button>
+                                    </div>
+                                  )}
+                                  <div className="text-gray-700 text-sm font-bold mt-0.5">{s.email}</div>
+                                </div>
+                              </div>
+                              <div className="col-span-4 flex items-center justify-end gap-5">
+                                {s.status === "Suspended" ? (
+                                  <span className="bg-white text-red-600 px-3.5 py-1.5 rounded-md text-[11px] uppercase font-black border-2 border-red-200 tracking-widest shadow-sm">Suspended</span>
+                                ) : (
+                                  <span className="bg-white text-green-700 px-3.5 py-1.5 rounded-md text-[11px] uppercase font-black border-2 border-green-200 tracking-widest shadow-sm">Active</span>
+                                )}
+                                <div className="text-black bg-white border-2 border-gray-200 p-1.5 rounded-full shadow-sm group-hover:bg-black group-hover:border-black group-hover:text-white transition-all">
+                                  {expandedRow === s.id ? <ChevronUp size={18} strokeWidth={3} /> : <ChevronDown size={18} strokeWidth={3} />}
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* ACCORDION CONTENT */}
+                            <AnimatePresence>
+                              {expandedRow === s.id && (
+                                <motion.div
+                                  initial={{ height: 0, opacity: 0 }}
+                                  animate={{ height: "auto", opacity: 1 }}
+                                  exit={{ height: 0, opacity: 0 }}
+                                  className="overflow-hidden bg-gray-50 border-t-2 border-gray-200 shadow-inner"
+                                >
+                                  <div className="px-16 py-10 flex flex-col md:flex-row gap-12">
+                                    {/* Enrollments Column */}
+                                    <div className="flex-1 min-w-[200px]">
+                                      <h4 className="text-xs font-black text-gray-700 uppercase tracking-widest mb-4">Enrolled Courses</h4>
+                                      <div className="flex flex-col gap-4">
+                                        {s.enrolled_courses.length === 0 ? (
+                                          <span className="text-gray-500 font-bold bg-white border-2 border-dashed border-gray-300 rounded-xl p-4 text-center block">— No active enrollments</span>
+                                        ) : s.enrolled_courses.map((course, idx) => (
+                                          <div key={idx} className="flex items-center justify-between bg-white border-2 border-gray-200 p-4 rounded-xl shadow-md">
+                                            <span className="font-extrabold text-black text-[15px]">{course.title}</span>
+                                            {course.tier === "Paid" ? (
+                                              <span className="flex items-center gap-2 bg-green-50 text-green-800 px-3 py-1.5 rounded-md text-[11px] font-black uppercase tracking-widest border border-green-200"><CheckCircle size={14} /> Paid</span>
+                                            ) : (
+                                              <span className="flex items-center gap-2 bg-gray-100 text-gray-800 px-3 py-1.5 rounded-md text-[11px] font-black uppercase tracking-widest border border-gray-300"><Calendar size={14} /> {course.days_left !== undefined && course.days_left !== null ? course.days_left : "Unlimited"} Days Left</span>
+                                            )}
+                                          </div>
+                                        ))}
+                                      </div>
+                                    </div>
+
+                                    {/* Metrics & Action Column */}
+                                    <div className="flex-[1.5] flex flex-col gap-8">
+                                      <div className="grid grid-cols-2 gap-6">
+                                        <div>
+                                          <h4 className="text-xs font-black text-gray-700 uppercase tracking-widest mb-3">Join Date Mapping</h4>
+                                          <p className="text-black font-bold text-sm border-2 bg-white border-gray-300 rounded-xl p-3.5 inline-block shadow-sm w-full">{s.joined_at}</p>
+                                        </div>
+                                        <div>
+                                          <h4 className="text-xs font-black text-gray-700 uppercase tracking-widest mb-3">Password Override</h4>
+                                          <div className="border-2 bg-white border-gray-300 rounded-xl p-2.5 shadow-sm w-full flex items-center justify-between gap-3 h-[52px]">
+                                            {resettingPassId === s.id ? (
+                                              <div className="flex items-center gap-2 w-full h-full">
+                                                <input value={newPasswordValue} onChange={e => setNewPasswordValue(e.target.value)} placeholder="New Pass..." type="text" className="w-full h-full min-w-0 text-sm font-bold font-mono px-3 bg-gray-50 border-2 border-gray-300 rounded-lg focus:outline-none focus:border-black" />
+                                                <button onClick={() => saveNewPassword(s)} className="p-2 shrink-0 text-white bg-black hover:bg-gray-800 rounded-lg transition-colors shadow-sm"><Save size={16} /></button>
+                                                <button onClick={() => setResettingPassId(null)} className="p-2 shrink-0 text-gray-600 bg-gray-100 border border-gray-300 hover:bg-gray-200 rounded-lg transition-colors"><X size={16} /></button>
+                                              </div>
+                                            ) : (
+                                              <>
+                                                <span className="text-black font-mono font-extrabold text-[15px] pl-3 tracking-widest flex-1 overflow-hidden text-ellipsis whitespace-nowrap">
+                                                  {showPasswordMap[s.id] ? s.temp_password || "None Provided" : "••••••••"}
+                                                </span>
+                                                <button onClick={() => setShowPasswordMap({ ...showPasswordMap, [s.id]: !showPasswordMap[s.id] })} className="p-2 shrink-0 text-gray-600 bg-gray-50 border border-gray-200 hover:text-black hover:border-black rounded-lg transition-colors shadow-sm">
+                                                  {showPasswordMap[s.id] ? <EyeOff size={18} strokeWidth={2.5} /> : <Eye size={18} strokeWidth={2.5} />}
+                                                </button>
+                                                <button onClick={() => { setResettingPassId(s.id); setNewPasswordValue(""); }} className="p-2 shrink-0 mr-1 text-black bg-white border-2 border-black hover:bg-black hover:text-white rounded-lg transition-colors shadow-sm" title="Override Password">
+                                                  <Edit size={18} strokeWidth={2.5} />
+                                                </button>
+                                              </>
+                                            )}
+                                          </div>
+                                        </div>
+                                      </div>
+
+                                      <div className="pt-2">
+                                        <h4 className="text-xs font-black text-gray-700 uppercase tracking-widest mb-4">Core Administrative Action</h4>
+                                        <div className="flex gap-4">
+                                          <button onClick={() => toggleSuspend(s)} className={`flex items-center gap-3 px-6 py-3.5 border-2 text-[13px] font-black uppercase tracking-widest rounded-xl transition-all shadow-md ${s.status === 'Active' ? 'border-red-600 bg-red-50 text-red-700 hover:bg-red-600 hover:text-white' : 'border-green-600 bg-green-50 text-green-700 hover:bg-green-600 hover:text-white'}`}>
+                                            <Shield size={18} /> {s.status === "Active" ? "Suspend Framework Access" : "Reactivate Framework"}
+                                          </button>
+                                        </div>
+                                      </div>
+                                    </div>
+                                  </div>
+                                </motion.div>
+                              )}
+                            </AnimatePresence>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* SINGLE ONBOARDING TAB */}
+            {activeTab === "Single Onboarding" && (
+              <div className="animate-in fade-in slide-in-from-bottom-4 duration-500 max-w-3xl bg-white rounded-2xl border-2 border-gray-200 shadow-md p-10">
+                <h3 className="text-3xl font-black text-black mb-3 tracking-tight">Manual Provisioning</h3>
+                <p className="text-gray-600 mb-10 text-sm font-bold">Bypass normal registration to forcefully push a student profile into the system.</p>
+
+                <form onSubmit={handleAddStudent} className="space-y-8">
+                  <div>
+                    <label className="block text-xs font-black text-gray-700 uppercase tracking-widest mb-3">Full Legal Authority Name</label>
+                    <input required value={newStudent.name} onChange={e => setNewStudent({ ...newStudent, name: e.target.value })} className="w-full bg-white border-2 border-gray-300 rounded-xl p-4 font-bold text-black outline-none focus:border-black transition-colors shadow-sm" placeholder="e.g. Aditi Sharma" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-black text-gray-700 uppercase tracking-widest mb-3">University / Official Email</label>
+                    <input required type="email" value={newStudent.email} onChange={e => setNewStudent({ ...newStudent, email: e.target.value })} className="w-full bg-white border-2 border-gray-300 rounded-xl p-4 font-bold text-black outline-none focus:border-black transition-colors shadow-sm" placeholder="contact@university.edu" />
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                    <div>
+                      <label className="block text-xs font-black text-gray-700 uppercase tracking-widest mb-3">Provisioned Password</label>
+                      <input type="text" value={newStudent.tempPass} onChange={e => setNewStudent({ ...newStudent, tempPass: e.target.value })} className="w-full bg-gray-50 border-2 border-gray-300 rounded-xl p-4 font-mono font-black text-black outline-none focus:border-black transition-colors shadow-sm" placeholder="Auto-generate if blank" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-black text-gray-700 uppercase tracking-widest mb-3">Automatic Enrollment Course</label>
+                      <select value={newStudent.assignCourse} onChange={e => setNewStudent({ ...newStudent, assignCourse: e.target.value })} className="w-full bg-white border-2 border-gray-300 rounded-xl p-4 font-bold text-black outline-none focus:border-black transition-colors cursor-pointer appearance-none shadow-sm">
+                        <option value="none">-- Select Initial Mapping --</option>
+                        {courses.map(c => (
+                          <option key={c.id} value={c.id}>{c.title}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="pt-6 border-t-2 border-gray-100">
+                    <button type="submit" className="py-4 px-8 bg-black hover:bg-gray-800 disabled:opacity-50 border-[3px] border-black text-white font-black uppercase tracking-widest rounded-xl shadow-xl transition-all flex items-center justify-center gap-3 text-sm w-full md:w-auto">
+                      Provision Account Protocol
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
+
+            {/* BULK IMPORT TAB */}
+            {activeTab === "Bulk Import" && (
+              <div className="animate-in fade-in slide-in-from-bottom-4 duration-500 max-w-4xl bg-white rounded-2xl border-2 border-gray-200 shadow-md p-10">
+                <h3 className="text-3xl font-black text-black mb-3 tracking-tight">Bulk Import Generator</h3>
+                <p className="text-gray-600 mb-8 text-sm font-bold">Paste CSV formatted data. Structure MUST follow: <span className="text-black font-mono font-black bg-gray-100 px-2 py-1 rounded">Name, Email, Password(optional)</span></p>
+
+                <div className="bg-gray-50 border-2 border-gray-300 rounded-xl p-4 shadow-inner mb-6">
+                  <textarea
+                    rows={12}
+                    value={csvContent}
+                    onChange={(e) => setCsvContent(e.target.value)}
+                    className="w-full bg-transparent font-mono text-[13px] text-black font-bold outline-none leading-relaxed resize-y"
+                    placeholder={`Steve Jobs, steve@apple.com, macintosh1984\nSarah Conner, sarah@cyberdyne.net,\nDr. Emmett Brown, emmett@bttf.com, delorean88`}
+                  ></textarea>
+                </div>
+
+                <div className="flex items-center gap-4 pt-4 border-t-2 border-gray-100">
+                  <button
+                    onClick={handleBulkUpload}
+                    disabled={bulkProcessing}
+                    className="py-4 px-8 bg-black border-[3px] border-black hover:bg-gray-800 text-white font-black uppercase tracking-widest rounded-xl shadow-xl transition-all flex items-center justify-center gap-3 text-sm"
+                  >
+                    {bulkProcessing ? "Injecting Data..." : <><UploadCloud size={20} /> Execute Array Injection</>}
+                  </button>
+                  <p className="text-gray-500 font-bold text-xs">Each row executes a secure DB mapping cycle.</p>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      {/* GLOBAL TOAST */}
+      <AnimatePresence>
+        {toast.show && (
+          <div className="fixed top-6 left-1/2 -translate-x-1/2 z-[9999] pointer-events-none p-4 w-max">
+            <motion.div
+              initial={{ opacity: 0, y: -20, scale: 0.95 }}
+              animate={{ opacity: 1, y: 0, scale: 1, transition: { duration: 0.4, ease: [0.16, 1, 0.3, 1] } }}
+              exit={{ opacity: 0, y: -20, scale: 0.95, transition: { duration: 0.3, ease: "easeInOut" } }}
+              className="bg-gray-900 border-2 border-black px-6 py-4 rounded-xl shadow-[0_20px_40px_rgba(0,0,0,0.3)] flex items-center gap-5 text-white pointer-events-auto"
+            >
+              <div className="flex items-center justify-center shrink-0">
+                {toast.type === "success" ? <CheckCircle className="text-green-400" size={24} strokeWidth={2.5} /> : <AlertCircle className="text-red-400" size={24} strokeWidth={2.5} />}
+              </div>
+              <div className="pr-3">
+                <h4 className="font-black text-[15px] text-white tracking-wide uppercase">
+                  {toast.type === "success" ? "System Core Protocol" : "Action Terminated"}
+                </h4>
+                <p className="text-gray-300 font-bold mt-1 text-xs leading-snug tracking-wide">{toast.msg}</p>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

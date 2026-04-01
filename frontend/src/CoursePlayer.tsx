@@ -1,155 +1,18 @@
 import { useState, useEffect, useMemo } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import axios from "axios";
-import Editor from "@monaco-editor/react"; 
-import Plyr from "plyr-react"; 
-import "plyr/dist/plyr.css"; 
+import Plyr from "plyr-react";
+import "plyr/dist/plyr.css";
+import { motion, AnimatePresence } from "framer-motion";
 
-import { 
-  PlayCircle, FileText, ChevronLeft, Menu, Code, HelpCircle, 
-  UploadCloud, Play, Save, Monitor, Cpu, ChevronDown, ChevronRight, CreditCard,
-  File as FileIcon, X, CheckCircle
+import {
+  PlayCircle, FileText, ChevronLeft, Menu, CheckCircle, 
+  ChevronDown, ChevronRight, Lock, Unlock, Award, 
+  HelpCircle, AlertCircle
 } from "lucide-react";
 
-// --- 💻 COMPONENT: PROFESSIONAL CODE ARENA (MULTI-PROBLEM SUPPORT) ---
-const CodeCompiler = ({ lesson }: { lesson: any }) => {
-  
-  // ✅ FIX: Robust JSON Parsing (Solves "Blank Page" Issue)
-  const problems = useMemo(() => {
-      try {
-          if (!lesson.test_config) return [];
-          
-          let parsed = JSON.parse(lesson.test_config);
-          
-          // 🔥 CRITICAL FIX: If double-stringified, parse again
-          if (typeof parsed === "string") {
-              parsed = JSON.parse(parsed);
-          }
+const API_BASE_URL = "http://127.0.0.1:8000/api/v1";
 
-          return parsed.problems || [];
-      } catch (e) {
-          console.error("❌ Failed to parse Code Test Config:", e);
-          return [];
-      }
-  }, [lesson.test_config]);
-  
-  const [activeProblemIndex, setActiveProblemIndex] = useState(0);
-  const activeProblem = problems[activeProblemIndex] || { 
-      title: "No Problem Configured", description: "Please ask the instructor to update this test.", testCases: [] 
-  };
-
-  const [code, setCode] = useState("# Write your solution here...\nprint('Hello iQmath')");
-  const [output, setOutput] = useState("Ready to execute...");
-  const [loading, setLoading] = useState(false);
-  const [language, setLanguage] = useState(71); 
-
-  const languages = [
-    { id: 71, name: "Python (3.8.1)", value: "python" },
-    { id: 62, name: "Java (OpenJDK 13)", value: "java" },
-    { id: 54, name: "C++ (GCC 9.2.0)", value: "cpp" },
-    { id: 63, name: "JavaScript (Node.js)", value: "javascript" },
-  ];
-
-  const runCode = async () => {
-    setLoading(true);
-    setOutput("Compiling & Executing...");
-    try {
-        const res = await axios.post("http://127.0.0.1:8000/api/v1/execute", {
-            source_code: code,
-            language_id: language, 
-            // ✅ Fix: Use input from the ACTIVE problem's first test case
-            stdin: activeProblem.testCases?.[0]?.input || "" 
-        });
-
-        if (res.data.stdout) setOutput(res.data.stdout);
-        else if (res.data.stderr) setOutput(`Error:\n${res.data.stderr}`);
-        else if (res.data.compile_output) setOutput(`Compile Error:\n${res.data.compile_output}`);
-        else setOutput("Execution finished with no output.");
-    } catch (err) {
-        console.error(err);
-        setOutput("❌ Execution Failed. Check backend connection.");
-    } finally {
-        setLoading(false);
-    }
-  };
-
-  const saveProgress = () => {
-      alert("✅ Code Saved Successfully!");
-  };
-
-  if (!problems.length) return (
-      <div className="flex items-center justify-center h-full bg-slate-100 text-slate-500 font-bold p-10 text-center">
-          ⚠️ No coding problems found. <br/> (Instructor: Please edit and re-save this item in Course Builder).
-      </div>
-  );
-
-  return (
-    <div className="flex h-full p-4 gap-4 bg-slate-100 font-sans">
-        <div className="w-[40%] flex flex-col gap-4">
-            <div className="flex-1 bg-white rounded-xl shadow-sm border border-slate-200 p-6 overflow-y-auto">
-                {/* 🔹 PROBLEM TABS */}
-                <div className="flex gap-2 mb-6 border-b border-slate-100 pb-2 overflow-x-auto">
-                    {problems.map((_: any, idx: number) => (
-                        <button 
-                            key={idx} 
-                            onClick={() => { setActiveProblemIndex(idx); setOutput("Ready to execute..."); }}
-                            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${activeProblemIndex === idx ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-500 hover:bg-slate-200"}`}
-                        >
-                            Problem {idx + 1}
-                        </button>
-                    ))}
-                </div>
-
-                <div className="flex justify-between items-start mb-4">
-                    <h2 className="text-xl font-extrabold text-slate-800 m-0">{activeProblem.title}</h2>
-                    <span className="bg-yellow-100 text-yellow-700 text-xs font-bold px-2 py-1 rounded uppercase">{activeProblem.difficulty || "Medium"}</span>
-                </div>
-                <div className="prose prose-sm text-slate-600 mb-6 whitespace-pre-wrap">
-                    {activeProblem.description || "No description provided."}
-                </div>
-                <h3 className="text-xs font-extrabold text-slate-900 uppercase tracking-widest mb-3">Test Cases</h3>
-                <div className="space-y-3">
-                    {activeProblem.testCases?.map((tc: any, i: number) => (
-                         (
-                            <div key={i} className="bg-slate-50 p-3 rounded-lg border border-slate-200">
-                                <div className="text-xs font-bold text-slate-500 mb-1">Input:</div>
-                                <div className="font-mono text-xs bg-white p-2 rounded border border-slate-200 mb-2">{tc.input}</div>
-                                <div className="text-xs font-bold text-slate-500 mb-1">Expected Output:</div>
-                                <div className="font-mono text-xs bg-white p-2 rounded border border-slate-200">{tc.output}</div>
-                            </div>
-                        )
-                    ))}
-                </div>
-            </div>
-        </div>
-        <div className="w-[60%] flex flex-col gap-4">
-            <div className="flex-[2.5] flex flex-col bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-                <div className="bg-slate-50 border-b border-slate-200 p-2 flex justify-between items-center px-4 h-12">
-                    <div className="flex items-center gap-2 text-slate-600 font-bold text-sm"><Code size={16} /> Code Editor</div>
-                    <select className="bg-white border border-slate-300 text-slate-700 text-xs font-bold rounded px-2 py-1 outline-none focus:ring-2 focus:ring-blue-500" value={language} onChange={(e) => setLanguage(parseInt(e.target.value))}>
-                        {languages.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
-                    </select>
-                </div>
-                <div className="flex-1">
-                    <Editor height="100%" defaultLanguage="python" language={languages.find(l => l.id === language)?.value} theme="light" value={code} onChange={(val) => setCode(val || "")} options={{ minimap: { enabled: false }, fontSize: 14, scrollBeyondLastLine: false }} />
-                </div>
-            </div>
-            <div className="flex-[1.5] flex flex-col gap-4">
-                <div className="flex-[1.3] flex flex-col bg-slate-900 rounded-xl overflow-hidden shadow-sm">
-                    <div className="bg-slate-800 text-slate-400 px-4 py-2 text-xs font-bold uppercase tracking-wider flex items-center gap-2"><Monitor size={14} /> Terminal Output</div>
-                    <div className="flex-1 p-4 font-mono text-sm text-green-400 overflow-y-auto whitespace-pre-wrap">{output}</div>
-                </div>
-                <div className="flex-[0.2] flex gap-3">
-                    <button onClick={saveProgress} className="flex-1 bg-white border-2 border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-slate-50 font-bold rounded-xl flex items-center justify-center gap-2 transition-all"><Save size={18} /> Save</button>
-                    <button onClick={runCode} disabled={loading} className="flex-1 bg-[#005EB8] hover:bg-[#004a94] text-white font-bold rounded-xl flex items-center justify-center gap-2 transition-all disabled:opacity-70">{loading ? <Cpu size={18} className="animate-spin" /> : <Play size={18} />} {loading ? "Running..." : "Run Code"}</button>
-                </div>
-            </div>
-        </div>
-    </div>
-  );
-};
-
-// --- MAIN PLAYER COMPONENT ---
 const CoursePlayer = () => {
   const { courseId } = useParams();
   const navigate = useNavigate();
@@ -157,41 +20,36 @@ const CoursePlayer = () => {
   const [activeLesson, setActiveLesson] = useState<any>(null);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [expandedModules, setExpandedModules] = useState<number[]>([]);
-  
-  // File Upload State
-  const [assignmentFile, setAssignmentFile] = useState<File | null>(null);
-  const [uploading, setUploading] = useState(false);
+  const [completedLessons, setCompletedLessons] = useState<number[]>([]);
+  const [isMarking, setIsMarking] = useState(false);
 
-  const brand = { blue: "#005EB8", green: "#87C232", textMain: "#0f172a", textLight: "#64748b" };
-
-  const handlePayment = async () => {
-    try {
-        const orderUrl = "http://127.0.0.1:8000/api/v1/create-order";
-        const { data } = await axios.post(orderUrl, { amount: 599 }); 
-        const options = {
-            key: "rzp_test_Ru8lDcv8KvAiC0", 
-            amount: data.amount,
-            currency: "INR",
-            name: "iQmath Pro",
-            description: "Lifetime Course Access",
-            order_id: data.id, 
-            handler: function (response: any) { alert(`Payment Successful! ID: ${response.razorpay_payment_id}`); },
-            theme: { color: "#87C232" }
-        };
-        const rzp1 = new (window as any).Razorpay(options);
-        rzp1.open();
-    } catch (error) { alert("Payment init failed"); }
+  const [toast, setToast] = useState({ show: false, msg: "", type: "success" });
+  const triggerToast = (msg: string, type: "success" | "error" = "success") => {
+    setToast({ show: true, msg, type });
+    setTimeout(() => setToast({ show: false, msg: "", type }), 4000);
   };
+
+  const plyrOptions = useMemo(() => ({
+    controls: ['play-large', 'play', 'progress', 'current-time', 'mute', 'volume', 'fullscreen'],
+    youtube: {
+      noCookie: true,
+      rel: 0,
+      showinfo: 0,
+      iv_load_policy: 3,
+      modestbranding: 1,
+    },
+  }), []);
 
   useEffect(() => {
     const fetchCourse = async () => {
       try {
         const token = localStorage.getItem("token");
-        const res = await axios.get(`http://127.0.0.1:8000/api/v1/courses/${courseId}/player`, { headers: { Authorization: `Bearer ${token}` } });
+        const res = await axios.get(`${API_BASE_URL}/courses/${courseId}/player`, { headers: { Authorization: `Bearer ${token}` } });
         setCourse(res.data);
+        setCompletedLessons(res.data.completed_lessons || []);
         if (res.data.modules?.[0]) {
-            setExpandedModules([res.data.modules[0].id]); 
-            if (res.data.modules[0].lessons?.length > 0) setActiveLesson(res.data.modules[0].lessons[0]);
+          setExpandedModules([res.data.modules[0].id]);
+          if (res.data.modules[0].lessons?.length > 0) setActiveLesson(res.data.modules[0].lessons[0]);
         }
       } catch (err) { console.error(err); }
     };
@@ -199,171 +57,209 @@ const CoursePlayer = () => {
   }, [courseId]);
 
   const toggleModule = (moduleId: number) => setExpandedModules(prev => prev.includes(moduleId) ? prev.filter(id => id !== moduleId) : [...prev, moduleId]);
-  
-  const getEmbedUrl = (url: string) => {
-    if (!url) return "";
-    if (url.includes("docs.google.com/forms")) {
-        return url.replace(/\/viewform.*/, "/viewform?embedded=true").replace(/\/view.*/, "/viewform?embedded=true");
-    }
-    return url.replace("/view", "/preview");
-  };
 
-  const getYoutubeId = (url: string) => {
-    const regExp = /^.*(youtu.be\/|v\/|u\/\w\/|embed\/|watch\?v=|&v=)([^#&?]*).*/;
-    const match = url.match(regExp);
-    return (match && match[2].length === 11) ? match[2] : null;
-  };
-
-  const plyrOptions = useMemo(() => ({
-    controls: ['play-large', 'play', 'progress', 'current-time', 'mute', 'volume', 'fullscreen'],
-    youtube: { noCookie: true, rel: 0, showinfo: 0, iv_load_policy: 3, modestbranding: 1 },
-  }), []);
-
-  const handleAssignmentUpload = async () => {
-    if (!assignmentFile) return;
-    setUploading(true);
+  const handleMarkComplete = async () => {
+    if (!activeLesson || completedLessons.includes(activeLesson.id)) return;
+    setIsMarking(true);
     try {
-        const formData = new FormData();
-        formData.append("file", assignmentFile);
-        formData.append("course_title", course?.title || "Unknown Course");
-        formData.append("lesson_title", activeLesson.title);
+      const token = localStorage.getItem("token");
+      await axios.post(`${API_BASE_URL}/progress/toggle`, { lesson_id: activeLesson.id }, { headers: { Authorization: `Bearer ${token}` } });
+      setCompletedLessons(prev => [...prev, activeLesson.id]);
+    } catch (err) { console.error(err); } finally { setIsMarking(false); }
+  };
 
-        const token = localStorage.getItem("token");
-        await axios.post("http://127.0.0.1:8000/api/v1/submit-assignment", formData, {
-            headers: { "Authorization": `Bearer ${token}`, "Content-Type": "multipart/form-data" }
-        });
+  const isModuleComplete = (module: any) => module.lessons && module.lessons.length > 0 && module.lessons.every((l: any) => completedLessons.includes(l.id));
+  const isCourseComplete = useMemo(() => {
+    if (!course || !course.modules) return false;
+    let total = 0, completed = 0;
+    course.modules.forEach((m: any) => m.lessons.forEach((l: any) => { total++; if (completedLessons.includes(l.id)) completed++; }));
+    return total > 0 && completed === total;
+  }, [course, completedLessons]);
 
-        alert(`✅ Assignment "${assignmentFile.name}" Submitted Successfully!`);
-        setAssignmentFile(null); 
+  const handleDownloadCertificate = async () => {
+    if (!isCourseComplete) return;
+    try {
+      const token = localStorage.getItem("token");
+      const response = await axios.get(`${API_BASE_URL}/generate-pdf/${courseId}`, { headers: { Authorization: `Bearer ${token}` }, responseType: 'blob' });
+      const url = window.URL.createObjectURL(new Blob([response.data]));
+      const link = document.createElement('a');
+      link.href = url; link.setAttribute('download', `${course.title.replace(/\s+/g, "_")}_Certificate.pdf`);
+      document.body.appendChild(link); link.click();
     } catch (err) {
-        console.error(err);
-        alert("❌ Upload Failed. Please try again.");
-    } finally {
-        setUploading(false);
+      triggerToast("Course not yet finalized by Instructor. Content may still receive updates—check back later!", "error");
     }
   };
+
+  const getEmbedUrl = (url: string) => url ? (url.includes("docs.google.com/forms") ? url.replace(/\/viewform.*/, "/viewform?embedded=true").replace(/\/view.*/, "/viewform?embedded=true") : url.replace("/view", "/preview")) : "";
+  const getYoutubeId = (url: string) => { const match = url?.match(/^.*(youtu.be\/|v\/|u\/\w\/|embed\/|watch\?v=|&v=)([^#&?]*).*/); return (match && match[2].length === 11) ? match[2] : null; };
 
   const renderContent = () => {
-    if (!activeLesson) return <div className="text-white p-10 text-center">Select a lesson</div>;
-    
-    // 📝 1. NOTES
-    if (activeLesson.type === "note") return <iframe src={getEmbedUrl(activeLesson.url)} width="100%" height="100%" className="bg-white border-0" allow="autoplay" />;
-    
-    // ✅ 2. QUIZ 
-    if (activeLesson.type === "quiz") {
-        return (
-            <div className="w-full h-full bg-slate-50 flex flex-col items-center justify-center p-4">
-                <iframe src={getEmbedUrl(activeLesson.url)} width="100%" height="100%" frameBorder="0" className="rounded-xl shadow-sm border border-slate-200 bg-white max-w-4xl" allowFullScreen>Loading...</iframe>
-            </div>
-        );
-    }
+    if (!activeLesson) return <div className="flex items-center justify-center h-full text-slate-400 font-bold tracking-widest uppercase text-xl">Select a lesson to begin</div>;
+    const isDone = completedLessons.includes(activeLesson.id);
 
-    // 🎥 3. VIDEO
-    if (activeLesson.type === "video" || activeLesson.type === "live_class") {
-        const videoId = getYoutubeId(activeLesson.url);
-        if (!videoId) return <div style={{color: "white", padding: "40px"}}>Invalid Video URL</div>;
+    return (
+      <div className="flex flex-col h-full bg-transparent">
+        <div className="flex-1 relative overflow-hidden flex flex-col items-center justify-center w-full p-8 md:p-12">
 
-        const plyrSource = {
-            type: "video" as const, 
-            sources: [{ src: videoId, provider: "youtube" as const }],
-        };
+          {activeLesson.type === "note" && (
+            <div className="w-full h-full max-w-6xl rounded-[2rem] overflow-hidden shadow-xl border border-slate-200/60 bg-white mx-auto p-2">
+              <iframe src={getEmbedUrl(activeLesson.url)} title={activeLesson.title} className="w-full h-full rounded-[1.5rem] border-0 bg-white" />
+            </div>
+          )}
 
-        return (
-            <div style={{ width: "100%", height: "100%", background: "black", display: "flex", alignItems: "center", justifyContent: "center" }}>
-               <div style={{ width: "100%", maxWidth: "1000px", borderRadius: "12px", overflow: "hidden", boxShadow: "0 20px 50px rgba(0,0,0,0.5)" }}>
-                  <style>{` .plyr__video-embed iframe { top: -50%; height: 200%; } :root { --plyr-color-main: #005EB8; } `}</style>
-                  <Plyr key={activeLesson.id} source={plyrSource} options={plyrOptions} />
-               </div>
+          {activeLesson.type === "quiz" && (
+            <div className="w-full h-full max-w-6xl rounded-[2rem] overflow-hidden shadow-xl border border-slate-200/60 bg-white mx-auto p-2">
+              <iframe src={getEmbedUrl(activeLesson.url)} title={activeLesson.title} className="w-full h-full rounded-[1.5rem] border-0 bg-white" />
             </div>
-        );
-    }
-    
-    // 💻 4. CODE ARENA (Fixed: No Camera, Multi-Problem)
-    if (activeLesson.type === "code_test") return <CodeCompiler lesson={activeLesson} />;
-    
-    // 📂 5. ASSIGNMENT
-    if (activeLesson.type === "assignment") {
-      return (
-        <div className="flex flex-col items-center justify-center h-full bg-[#F8FAFC] p-8 font-sans text-slate-800">
-            <div className="bg-white p-10 rounded-2xl shadow-xl max-w-2xl w-full text-center border border-slate-100">
-                <div className="w-20 h-20 bg-blue-50 rounded-full flex items-center justify-center mx-auto mb-6"><UploadCloud size={40} className="text-[#005EB8]" /></div>
-                <h2 className="text-2xl font-bold text-slate-800 mb-2">{activeLesson.title}</h2>
-                {activeLesson.is_mandatory && (<span className="inline-block bg-red-100 text-red-600 text-xs font-bold px-3 py-1 rounded-full mb-4">MANDATORY SUBMISSION</span>)}
-                <p className="text-slate-600 mb-8 leading-relaxed whitespace-pre-wrap text-sm">{activeLesson.instructions || activeLesson.description || "Upload your assignment below. Supported formats: PDF, DOCX, ZIP."}</p>
-                <div className="mb-8">
-                    {!assignmentFile ? (
-                        <div className="border-2 border-dashed border-slate-300 rounded-xl p-8 bg-slate-50 hover:bg-slate-100 transition-all cursor-pointer relative group">
-                            <input type="file" className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10" onChange={(e) => setAssignmentFile(e.target.files?.[0] || null)} accept=".pdf,.doc,.docx,.zip" />
-                            <div className="flex flex-col items-center gap-3 group-hover:scale-105 transition-transform"><UploadCloud size={32} className="text-slate-400 group-hover:text-[#005EB8]" /><div><p className="text-slate-700 font-bold text-sm">Click to upload or drag and drop</p><p className="text-slate-400 text-xs mt-1">Maximum file size 10MB</p></div></div>
-                        </div>
-                    ) : (
-                        <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 flex items-center justify-between">
-                            <div className="flex items-center gap-4"><div className="bg-white p-2 rounded-lg border border-blue-100 text-[#005EB8]"><FileIcon size={24} /></div><div className="text-left"><p className="text-slate-800 font-bold text-sm truncate max-w-[200px]">{assignmentFile.name}</p><p className="text-slate-500 text-xs">{(assignmentFile.size / 1024 / 1024).toFixed(2)} MB</p></div></div>
-                            <button onClick={() => setAssignmentFile(null)} className="p-2 hover:bg-white rounded-full transition-colors text-slate-400 hover:text-red-500"><X size={20} /></button>
-                        </div>
-                    )}
-                </div>
-                <button onClick={handleAssignmentUpload} disabled={!assignmentFile || uploading} className="w-full py-4 bg-[#005EB8] hover:bg-[#004a94] text-white rounded-xl font-bold text-lg flex items-center justify-center gap-3 transition-all shadow-lg shadow-blue-200 active:scale-95 disabled:opacity-70 disabled:cursor-not-allowed">
-                    {uploading ? "Uploading to Drive..." : "Submit Assignment"} {!uploading && <CheckCircle size={20} />}
-                </button>
+          )}
+
+          {activeLesson.type === "video" && (
+            <div className="w-full flex flex-col items-center justify-center h-full">
+              <div className="w-full max-w-5xl aspect-video rounded-3xl overflow-hidden shadow-2xl border border-slate-200/50 bg-black relative">
+                {getYoutubeId(activeLesson.url) ? (
+                  <Plyr
+                    source={{
+                      type: "video",
+                      sources: [{ src: getYoutubeId(activeLesson.url) || "", provider: "youtube" }]
+                    }}
+                    options={plyrOptions}
+                  />
+                ) : (
+                  <div className="flex items-center justify-center h-full text-slate-400 font-bold tracking-widest uppercase">Invalid Video Source</div>
+                )}
+              </div>
             </div>
+          )}
         </div>
-      );
-    }
-    
-    return <div className="text-white p-10 text-center">Select content from the sidebar</div>;
+
+        <div className="h-28 bg-white border-t border-slate-200/60 flex items-center justify-between px-8 md:px-14 shrink-0 z-20 shadow-sm">
+          <div>
+            <h3 className="text-slate-900 font-black text-2xl tracking-tight mb-1">{activeLesson.title}</h3>
+            <p className="text-slate-400 text-[11px] font-black uppercase tracking-widest">{activeLesson.type}</p>
+          </div>
+
+          <button
+            onClick={handleMarkComplete} disabled={isDone || isMarking}
+            className={`flex items-center gap-3 px-8 py-4 rounded-2xl font-black transition-all text-sm ${isDone ? 'bg-green-50 border border-green-200 text-green-600 cursor-default' : 'bg-[#10b981] hover:bg-[#059669] text-white shadow-lg active:scale-95'}`}
+          >
+            {isDone ? <><CheckCircle size={20} /> Lesson Completed</> : <><CheckCircle size={20} /> Mark as Complete</>}
+          </button>
+        </div>
+      </div>
+    );
   };
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden font-sans bg-slate-900">
-      <div className="flex-1 flex flex-col h-full">
-        <header className="h-16 bg-white border-b border-slate-200 flex items-center px-6 justify-between z-10">
-          <div className="flex items-center gap-4">
-            <button onClick={() => navigate("/student-dashboard")} className="bg-none border-none cursor-pointer text-slate-500 flex items-center gap-2 font-semibold hover:text-slate-800"><ChevronLeft size={20} /> Dashboard</button>
-            <div className="h-6 w-px bg-slate-200"></div>
-            <h1 className="text-base font-bold text-slate-900 m-0">{activeLesson?.title || "Course Player"}</h1>
-          </div>
-          <div className="flex items-center gap-4">
-            <button onClick={handlePayment} className="flex items-center gap-2 bg-[#87C232] text-white px-4 py-2 rounded-lg font-bold border-none cursor-pointer hover:bg-[#76a82b] transition-colors"><CreditCard size={18} /> Buy Lifetime Access</button>
-            <button onClick={() => setSidebarOpen(!sidebarOpen)} className="bg-none border-none cursor-pointer"><Menu color={brand.textMain} /></button>
-          </div>
-        </header>
-        <div className="flex-1 bg-white relative overflow-hidden">{renderContent()}</div>
-      </div>
-      {sidebarOpen && (
-        <aside className="w-80 bg-white border-l border-slate-200 flex flex-col h-full">
-           <div className="p-6 border-b border-slate-200"><h2 className="text-sm font-extrabold text-slate-900 uppercase tracking-widest m-0">Course Content</h2></div>
-           <div className="flex-1 overflow-y-auto p-0">
-             {course?.modules.map((module: any, idx: number) => (
-                <div key={module.id} className="border-b border-slate-100">
-                  <div onClick={() => toggleModule(module.id)} className="p-4 bg-slate-50 cursor-pointer flex justify-between items-center hover:bg-slate-100 transition-colors">
-                    <div><div className="text-[11px] font-bold text-slate-500 uppercase">Section {idx + 1}</div><div className="text-sm font-semibold text-slate-800">{module.title}</div></div>
-                    {expandedModules.includes(module.id) ? <ChevronDown size={18} color="#64748b" /> : <ChevronRight size={18} color="#64748b" />}
-                  </div>
-                  {expandedModules.includes(module.id) && (
-                    <div className="animate-fade-in">
-                      {module.lessons.map((lesson: any) => {
-                        const isActive = activeLesson?.id === lesson.id;
-                        return (
-                          <div key={lesson.id} onClick={() => setActiveLesson(lesson)} className={`flex items-center gap-3 p-3 pl-6 cursor-pointer border-l-4 transition-all ${isActive ? 'bg-blue-50 border-blue-600' : 'bg-white border-transparent hover:bg-slate-50'}`}>
-                            <div className={isActive ? "text-blue-600" : "text-slate-400"}>
-                              {lesson.type.includes("video") && <PlayCircle size={16} />}
-                              {lesson.type === "note" && <FileText size={16} />}
-                              {lesson.type === "quiz" && <HelpCircle size={16} />} 
-                              {lesson.type.includes("code") && <Code size={16} />}
-                              {lesson.type === "assignment" && <UploadCloud size={16} />}
-                            </div>
-                            <div className={`text-sm flex-1 ${isActive ? "text-blue-600 font-semibold" : "text-slate-600"}`}>{lesson.title}</div>
+    <div className="flex h-screen w-screen overflow-hidden font-sans bg-[#f8fafc] text-slate-900 selection:bg-emerald-500 selection:text-white relative">
+
+      <div className="absolute top-[-20%] left-[-10%] w-[60%] h-[60%] bg-white rounded-full blur-[150px] pointer-events-none opacity-80" />
+      <div className="absolute bottom-[-20%] right-[-10%] w-[70%] h-[70%] bg-slate-200/50 rounded-full blur-[180px] pointer-events-none" />
+
+      <AnimatePresence>
+        {sidebarOpen && (
+          <motion.div initial={{ width: 0, opacity: 0 }} animate={{ width: 380, opacity: 1 }} exit={{ width: 0, opacity: 0 }} className="flex flex-col h-full bg-white border-r border-slate-200/60 z-30 shrink-0 relative shadow-2xl">
+
+            <div className="pt-8 pb-4 px-8 shrink-0">
+              <button onClick={() => navigate("/student-dashboard")} className="flex items-center justify-center gap-3 text-slate-500 hover:text-slate-900 transition-colors font-bold text-sm bg-white border border-slate-200 px-5 py-3 rounded-2xl w-fit shadow-sm hover:bg-slate-50">
+                <ChevronLeft size={18} /> Exit Player
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-8 space-y-6">
+              {course?.modules.map((module: any, idx: number) => {
+                const isExpanded = expandedModules.includes(module.id);
+                const moduleComplete = isModuleComplete(module);
+
+                return (
+                  <div key={module.id} className="bg-white border border-slate-200/60 rounded-3xl overflow-hidden shadow-sm">
+                    <button onClick={() => toggleModule(module.id)} className="w-full p-6 flex items-center justify-between hover:bg-slate-50 transition-colors">
+                      <div className="text-left flex-1 pr-4">
+                        <div className="flex items-center gap-3 mb-2">
+                          <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Phase {idx + 1}</span>
+                          {moduleComplete && <CheckCircle size={14} className="text-emerald-500" />}
+                        </div>
+                        <div className={`text-base font-black tracking-tight ${moduleComplete ? 'text-slate-400' : 'text-slate-900'}`}>{module.title}</div>
+                      </div>
+                      {isExpanded ? <ChevronDown size={20} className="text-slate-400" /> : <ChevronRight size={20} className="text-slate-400" />}
+                    </button>
+
+                    <AnimatePresence>
+                      {isExpanded && (
+                        <motion.div initial={{ height: 0 }} animate={{ height: "auto" }} exit={{ height: 0 }} className="overflow-hidden bg-slate-50/50 border-t border-slate-100">
+                          <div className="p-3 space-y-1.5">
+                            {module.lessons.map((lesson: any) => {
+                              const isActive = activeLesson?.id === lesson.id;
+                              const isLessonDone = completedLessons.includes(lesson.id);
+
+                              return (
+                                <button key={lesson.id} onClick={() => setActiveLesson(lesson)} className={`w-full flex items-center gap-4 p-4 rounded-2xl transition-all ${isActive ? 'bg-white shadow-sm border border-slate-200 text-slate-900' : 'hover:bg-slate-100 border border-transparent text-slate-500'}`}>
+                                  <div className={`${isActive ? 'text-slate-900' : isLessonDone ? 'text-emerald-500' : 'text-slate-400'}`}>
+                                    {isLessonDone ? <CheckCircle size={18} /> : lesson.type === "video" ? <PlayCircle size={18} /> : lesson.type === "note" ? <FileText size={18} /> : <HelpCircle size={18} />}
+                                  </div>
+                                  <div className={`text-sm text-left truncate flex-1 font-bold ${isActive ? 'text-slate-900' : 'text-slate-500'}`}>{lesson.title}</div>
+                                </button>
+                              );
+                            })}
                           </div>
-                        );
-                      })}
-                    </div>
-                  )}
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="p-8 shrink-0 bg-white border-t border-slate-200/60">
+              <div className={`relative overflow-hidden rounded-3xl p-6 border ${isCourseComplete ? 'border-green-200 bg-green-50 shadow-sm' : 'border-slate-100 bg-slate-50'} transition-all`}>
+                <div className="relative z-10">
+                  <h4 className={`font-black mb-2 flex items-center gap-3 text-base ${isCourseComplete ? "text-green-700" : "text-slate-700"}`}>
+                    <Award size={20} /> Course Certificate
+                  </h4>
+                  <p className="text-[10px] text-slate-400 font-bold mb-6 uppercase tracking-widest">
+                    {isCourseComplete ? "UNLOCKED & READY" : "COMPLETE ALL MODULES"}
+                  </p>
+                  <button onClick={handleDownloadCertificate} disabled={!isCourseComplete}
+                    className={`w-full py-4 rounded-2xl text-sm font-black flex items-center justify-center gap-3 transition-all ${isCourseComplete ? 'bg-[#10b981] text-white hover:bg-[#059669] shadow-md' : 'bg-white border border-slate-200 text-slate-400 cursor-not-allowed'}`}
+                  >
+                    {isCourseComplete ? <><Unlock size={18} /> Claim Certificate</> : <><Lock size={18} /> Locked</>}
+                  </button>
                 </div>
-             ))}
-           </div>
-        </aside>
-      )}
+              </div>
+            </div>
+
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <div className="flex-1 flex flex-col relative z-20">
+        <div className="absolute top-8 left-8 z-30">
+          <button onClick={() => setSidebarOpen(!sidebarOpen)} className="p-3 bg-white/80 backdrop-blur-2xl rounded-2xl border border-slate-200 text-slate-500 hover:text-slate-900 hover:bg-white transition-colors shadow-sm">
+            <Menu size={20} />
+          </button>
+        </div>
+        <div className="flex-1 h-full pt-0">{renderContent()}</div>
+      </div>
+
+      <AnimatePresence>
+        {toast.show && (
+          <div className="fixed top-6 left-1/2 -translate-x-1/2 z-[9999] pointer-events-none p-4 w-max">
+            <motion.div
+              initial={{ opacity: 0, y: -20, scale: 0.95 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -20, scale: 0.95 }}
+              className="bg-slate-900 border border-slate-700 px-6 py-4 rounded-xl shadow-2xl flex items-center gap-4 text-white pointer-events-auto"
+            >
+              <div className="flex items-center justify-center shrink-0">
+                {toast.type === "success" ? <CheckCircle className="text-emerald-400" size={22} /> : <AlertCircle className="text-rose-400" size={22} />}
+              </div>
+              <div className="pr-2">
+                <h4 className="font-bold text-sm text-white mb-0.5 tracking-tight">System Notification</h4>
+                <p className="text-slate-300 font-medium text-xs leading-snug max-w-sm">{toast.msg}</p>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

@@ -7,13 +7,15 @@ class User(Base):
     __tablename__ = "users"
     id = Column(Integer, primary_key=True, index=True)
     email = Column(String, unique=True, index=True)
+    phone_number = Column(String, nullable=True)
     full_name = Column(String)
     hashed_password = Column(String)
     role = Column(String) 
+    status = Column(String, default="Active")
+    temp_password = Column(String, nullable=True)
     
     enrollments = relationship("Enrollment", back_populates="student")
-    submissions = relationship("Submission", back_populates="student")
-    test_results = relationship("TestResult", back_populates="student")
+    meetings = relationship("Meeting", back_populates="instructor")
 
 class Course(Base):
     __tablename__ = "courses"
@@ -23,10 +25,12 @@ class Course(Base):
     price = Column(Integer)
     image_url = Column(String, nullable=True)
     is_published = Column(Boolean, default=False)
+    is_finalized = Column(Boolean, default=False)
     instructor_id = Column(Integer, ForeignKey("users.id"))
     
     modules = relationship("Module", back_populates="course")
     enrollments = relationship("Enrollment", back_populates="course")
+    meetings = relationship("Meeting", back_populates="course", cascade="all, delete-orphan")
 
 class Module(Base):
     __tablename__ = "modules"
@@ -49,9 +53,6 @@ class ContentItem(Base):
     order = Column(Integer)
     module_id = Column(Integer, ForeignKey("modules.id"))
     
-    instructions = Column(Text, nullable=True) 
-    test_config = Column(Text, nullable=True) 
-    
     module = relationship("Module", back_populates="items")
 
 class Enrollment(Base):
@@ -67,51 +68,23 @@ class Enrollment(Base):
     student = relationship("User", back_populates="enrollments") 
     course = relationship("Course", back_populates="enrollments") 
 
-class Submission(Base):
-    __tablename__ = "submissions"
+class LessonProgress(Base):
+    __tablename__ = "lesson_progress"
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"))
     content_item_id = Column(Integer, ForeignKey("content_items.id"))
-    drive_link = Column(String)
-    status = Column(String, default="Pending")
-    submitted_at = Column(DateTime, default=datetime.utcnow)
-    
-    student = relationship("User", back_populates="submissions")
-    assignment = relationship("ContentItem")
+    completed_at = Column(DateTime, default=datetime.utcnow)
 
-# ✅ NEW: CODE ARENA MODELS
-class CodeTest(Base):
-    __tablename__ = "code_tests"
+class Meeting(Base):
+    __tablename__ = "meetings"
     id = Column(Integer, primary_key=True, index=True)
+    course_id = Column(Integer, ForeignKey("courses.id")) # Map to course
     title = Column(String)
-    pass_key = Column(String)
-    time_limit = Column(Integer) # In minutes
+    agenda = Column(Text, nullable=True) # Full agenda
+    start_time = Column(DateTime) # Start
+    duration_minutes = Column(Integer, default=60) # Duration
+    link = Column(String, nullable=True) # Join link
     instructor_id = Column(Integer, ForeignKey("users.id"))
-    created_at = Column(DateTime, default=datetime.utcnow)
     
-    problems = relationship("Problem", back_populates="test")
-    results = relationship("TestResult", back_populates="test")
-
-class Problem(Base):
-    __tablename__ = "problems"
-    id = Column(Integer, primary_key=True, index=True)
-    test_id = Column(Integer, ForeignKey("code_tests.id"))
-    title = Column(String)
-    description = Column(Text)
-    difficulty = Column(String)
-    test_cases = Column(Text) # Stored as JSON string
-    
-    test = relationship("CodeTest", back_populates="problems")
-
-class TestResult(Base):
-    __tablename__ = "test_results"
-    id = Column(Integer, primary_key=True, index=True)
-    test_id = Column(Integer, ForeignKey("code_tests.id"))
-    user_id = Column(Integer, ForeignKey("users.id"))
-    score = Column(Integer)
-    problems_solved = Column(Integer)
-    time_taken = Column(String) # "45 mins"
-    submitted_at = Column(DateTime, default=datetime.utcnow)
-    
-    student = relationship("User", back_populates="test_results")
-    test = relationship("CodeTest", back_populates="results")
+    instructor = relationship("User", back_populates="meetings")
+    course = relationship("Course", back_populates="meetings")

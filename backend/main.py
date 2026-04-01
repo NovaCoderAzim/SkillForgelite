@@ -19,9 +19,9 @@ import random
 import string
 import pandas as pd     
 import requests 
+import base64
 import razorpay
-import google.generativeai as genai 
-import re  
+import re
 # --- 📄 PDF GENERATION IMPORTS ---
 from reportlab.pdfgen import canvas
 from reportlab.lib.pagesizes import landscape, A4
@@ -51,6 +51,19 @@ app.add_middleware(
     allow_headers=["*"], 
 )
 
+# --------------------------------------------------------------------------------------------------
+# 🟢 JITSI MEET INTEGRATION (Free, No API Keys Required)
+# --------------------------------------------------------------------------------------------------
+
+def create_jitsi_meeting(topic: str):
+    """Generate a Jitsi Meet room URL. No API keys needed."""
+    import uuid
+    # Create a clean room name from the topic
+    clean_topic = re.sub(r'[^a-zA-Z0-9]', '', topic.replace(' ', ''))[:30]
+    unique_id = uuid.uuid4().hex[:8]
+    room_name = f"SkillForge-{clean_topic}-{unique_id}"
+    return f"https://meet.jit.si/{room_name}"
+
 # --- 🔐 SECURITY & AUTH CONFIG ---
 SECRET_KEY = "supersecretkey_change_this_in_production"
 ALGORITHM = "HS256"
@@ -64,12 +77,6 @@ RAZORPAY_KEY_SECRET = "puZLB2DQS8FmH0Z7SNrJtOBb"
 
 client = razorpay.Client(auth=(RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET))
 
-# --- ✨ GEMINI AI CONFIGURATION (REAL AI) ---
-GEMINI_API_KEY = "AIzaSyCUhFFvAAcHjvZfMqDCnt670QPR-0yMxps" 
-
-genai.configure(api_key=GEMINI_API_KEY)
-model = genai.GenerativeModel('gemini-2.5-flash')
-
 # --- 🗄️ DATABASE UTILITIES ---
 def get_db():
     db = SessionLocal()
@@ -80,7 +87,7 @@ def get_db():
 
 # --- 📋 DATA MODELS ---
 class UserCreate(BaseModel):
-    email: str; password: str; name: str; role: str
+    email: str; password: str; name: str; role: str; phone_number: str
 
 class CourseCreate(BaseModel):
     title: str; description: str; price: int; image_url: Optional[str] = None
@@ -90,7 +97,11 @@ class ModuleCreate(BaseModel):
 
 class ContentCreate(BaseModel):
     title: str; type: str; data_url: Optional[str] = None; duration: Optional[int] = None; 
-    is_mandatory: bool = False; instructions: Optional[str] = None; test_config: Optional[str] = None; module_id: int
+    is_mandatory: bool = False; module_id: int
+
+class ContentUpdate(BaseModel):
+    title: Optional[str] = None
+    url: Optional[str] = None
 
 class StatusUpdate(BaseModel):
     status: str 
@@ -98,8 +109,7 @@ class StatusUpdate(BaseModel):
 class Token(BaseModel):
     access_token: str; token_type: str; role: str
     
-class AssignmentSubmission(BaseModel):
-    link: str; lesson_id: int
+
 
 # ✅ Updated to accept password from frontend
 class AdmitStudentRequest(BaseModel):
@@ -114,35 +124,34 @@ class EnrollmentRequest(BaseModel):
 class PasswordChange(BaseModel):
     new_password: str
 
-# Code Test Models
-class ProblemSchema(BaseModel):
-    title: str
-    description: str
-    difficulty: str
-    test_cases: str 
 
-class CodeTestCreate(BaseModel):
-    title: str
-    pass_key: str
-    time_limit: int
-    problems: List[ProblemSchema]
 
-class TestSubmission(BaseModel):
-    test_id: int
-    score: int
-    problems_solved: int
-    time_taken: str
+class ProgressToggle(BaseModel):
+    lesson_id: int
 
-class ContentUpdate(BaseModel):
+class ReorderRequest(BaseModel):
+    module_ids: List[int]
+
+class LessonReorderItem(BaseModel):
+    lesson_id: int
+    module_id: int
+    order: int
+
+class LessonReorderRequest(BaseModel):
+    items: List[LessonReorderItem]
+
+class CourseSettingsUpdate(BaseModel):
     title: Optional[str] = None
-    url: Optional[str] = None
+    description: Optional[str] = None
+    price: Optional[int] = None
+    image_url: Optional[str] = None
 
-class CodeExecutionRequest(BaseModel):
-    source_code: str
-    stdin: str
-
-class AIGenerateRequest(BaseModel):
+class MeetingCreate(BaseModel):
+    course_id: int
     title: str
+    agenda: Optional[str] = None
+    start_time: datetime
+    duration_minutes: int
 
 # --- 🔑 AUTH LOGIC ---
 def verify_password(plain_password, hashed_password):
@@ -290,7 +299,7 @@ def create_certificate_pdf(student_name: str, course_name: str, date_str: str):
 def create_user(user: UserCreate, db: Session = Depends(get_db)):
     if db.query(models.User).filter(models.User.email == user.email).first():
         raise HTTPException(status_code=400, detail="Email already registered")
-    new_user = models.User(email=user.email, hashed_password=get_password_hash(user.password), full_name=user.name, role=user.role)
+    new_user = models.User(email=user.email, hashed_password=get_password_hash(user.password), full_name=user.name, role=user.role, phone_number=user.phone_number)
     db.add(new_user); db.commit()
     return {"message": "User created successfully"}
 
@@ -309,26 +318,23 @@ def admit_single_student(req: AdmitStudentRequest, db: Session = Depends(get_db)
     
     existing_user = db.query(models.User).filter(models.User.email == req.email).first()
     student = existing_user
-    
-    # Generate password if not provided (fallback)
     final_password = req.password if req.password else generate_random_password()
 
     if not student:
-        student = models.User(email=req.email, full_name=req.full_name, hashed_password=get_password_hash(final_password), role="student")
+        student = models.User(email=req.email, full_name=req.full_name, hashed_password=get_password_hash(final_password), role="student", status="Active", temp_password=final_password)
         db.add(student); db.commit(); db.refresh(student)
-        
-        # 🚀 TRIGGER EMAIL HERE
         send_credentials_email(req.email, req.full_name, final_password)
-    
+    else:
+        student.temp_password = final_password
+        
     enrolled = []
     for cid in req.course_ids:
         if not db.query(models.Enrollment).filter(models.Enrollment.user_id == student.id, models.Enrollment.course_id == cid).first():
-            db.add(models.Enrollment(user_id=student.id, course_id=cid))
+            db.add(models.Enrollment(user_id=student.id, course_id=cid, enrollment_type="paid"))
             enrolled.append(cid)
     db.commit()
-    return {"message": f"Enrolled in {len(enrolled)} courses"}
+    return {"message": f"Enrolled in {len(enrolled)} courses", "temp_password": final_password, "student_id": student.id}
 
-# ✅ FIXED: Now calls send_credentials_email for each row
 @app.post("/api/v1/admin/bulk-admit")
 async def bulk_admit_students(file: UploadFile = File(...), course_id: int = Form(...), db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
     if current_user.role != "instructor": raise HTTPException(status_code=403)
@@ -344,133 +350,23 @@ async def bulk_admit_students(file: UploadFile = File(...), course_id: int = For
     for _, row in df.iterrows():
         email = str(row["email"]).strip()
         name = str(row.get("name", "Student"))
-        
         if not email or email == "nan": continue
         
         student = db.query(models.User).filter(models.User.email == email).first()
         if not student:
-            # Generate random password for bulk user
             bulk_password = generate_random_password()
-            student = models.User(email=email, full_name=name, hashed_password=get_password_hash(bulk_password), role="student")
+            student = models.User(email=email, full_name=name, hashed_password=get_password_hash(bulk_password), role="student", status="Active", temp_password=bulk_password)
             db.add(student); db.commit(); db.refresh(student)
-            
-            # 🚀 TRIGGER EMAIL HERE
             send_credentials_email(email, name, bulk_password)
         
         if not db.query(models.Enrollment).filter(models.Enrollment.user_id == student.id, models.Enrollment.course_id == course_id).first():
-            db.add(models.Enrollment(user_id=student.id, course_id=course_id))
+            db.add(models.Enrollment(user_id=student.id, course_id=course_id, enrollment_type="paid"))
             count += 1
     db.commit()
     return {"message": f"Enrolled {count} students"}
 
-# --- CODE ARENA & OTHER ENDPOINTS (UNCHANGED) ---
-@app.post("/api/v1/ai/generate")
-async def generate_problem_content(req: AIGenerateRequest, db: Session = Depends(get_db)):
-    if not GEMINI_API_KEY or "PASTE_YOUR" in GEMINI_API_KEY:
-        print("❌ Error: API Key is missing or default.")
-        raise HTTPException(status_code=500, detail="Gemini API Key not configured")
+# --- 🚀 COURSE MANAGEMENT ENDPOINTS ---
 
-    try:
-        prompt = f"""
-        Act as a strict coding instructor. 
-        Create a programming challenge based on the topic: "{req.title}".
-        
-        REQUIRED OUTPUT FORMAT (JSON ONLY):
-        {{
-            "description": "A clear, concise problem statement asking the student to solve the task.",
-            "test_cases": [
-                {{"input": "example_input", "output": "expected_output", "hidden": false}},
-                {{"input": "test_input_2", "output": "test_output_2", "hidden": false}},
-                {{"input": "edge_case", "output": "edge_output", "hidden": true}}
-            ]
-        }}
-        
-        Do NOT wrap in markdown code blocks. Return ONLY the raw JSON string.
-        """
-        print(f"🤖 Sending request to Gemini for: {req.title}")
-        response = model.generate_content(prompt)
-        text = response.text.strip()
-        match = re.search(r'\{.*\}', text, re.DOTALL)
-        
-        if not match: raise ValueError("AI did not return valid JSON format.")
-            
-        clean_json = match.group()
-        ai_data = json.loads(clean_json)
-        print("✅ AI Generation Successful!")
-        return {
-            "description": ai_data.get("description", "No description generated."),
-            "test_cases": json.dumps(ai_data.get("test_cases", [])) 
-        }
-
-    except Exception as e:
-        print(f"🔥 AI GENERATION FAILED: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"AI Error: {str(e)}")
-    
-@app.post("/api/v1/code-tests")
-def create_code_test(test: CodeTestCreate, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
-    if current_user.role != "instructor": raise HTTPException(status_code=403)
-    new_test = models.CodeTest(title=test.title, pass_key=test.pass_key, time_limit=test.time_limit, instructor_id=current_user.id)
-    db.add(new_test); db.commit(); db.refresh(new_test)
-    
-    for prob in test.problems:
-        new_prob = models.Problem(
-            test_id=new_test.id, 
-            title=prob.title, 
-            description=prob.description, 
-            difficulty=prob.difficulty, 
-            test_cases=prob.test_cases 
-        )
-        db.add(new_prob)
-    db.commit()
-    return {"message": "Test Created Successfully!"}
-
-@app.get("/api/v1/code-tests")
-def get_code_tests(db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
-    if current_user.role == "instructor": 
-        return db.query(models.CodeTest).filter(models.CodeTest.instructor_id == current_user.id).all()
-    tests = db.query(models.CodeTest).all()
-    response_data = []
-    for t in tests:
-        submission = db.query(models.TestResult).filter(models.TestResult.test_id == t.id, models.TestResult.user_id == current_user.id).first()
-        response_data.append({
-            "id": t.id, "title": t.title, "time_limit": t.time_limit, "problems": t.problems, "completed": True if submission else False
-        })
-    return response_data
-
-@app.post("/api/v1/code-tests/{test_id}/start")
-def start_code_test(test_id: int, pass_key: str = Form(...), db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
-    existing_result = db.query(models.TestResult).filter(models.TestResult.test_id == test_id, models.TestResult.user_id == current_user.id).first()
-    if existing_result: raise HTTPException(status_code=403, detail="Test already submitted. You cannot retake it.")
-    test = db.query(models.CodeTest).filter(models.CodeTest.id == test_id).first()
-    if not test: raise HTTPException(status_code=404, detail="Test not found")
-    if test.pass_key != pass_key: raise HTTPException(status_code=403, detail="Invalid Pass Key")
-    return {
-        "id": test.id, "title": test.title, "time_limit": test.time_limit, 
-        "problems": [{"id": p.id, "title": p.title, "description": p.description, "test_cases": p.test_cases} for p in test.problems]
-    }
-
-@app.post("/api/v1/code-tests/submit")
-def submit_test_result(sub: TestSubmission, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
-    result = models.TestResult(test_id=sub.test_id, user_id=current_user.id, score=sub.score, problems_solved=sub.problems_solved, time_taken=sub.time_taken)
-    db.add(result); db.commit(); return {"message": "Test Submitted Successfully!"}
-
-@app.get("/api/v1/code-tests/{test_id}/results")
-def get_test_results(test_id: int, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
-    if current_user.role != "instructor": raise HTTPException(status_code=403)
-    results = db.query(models.TestResult).filter(models.TestResult.test_id == test_id).all()
-    return [{"student_name": r.student.full_name, "email": r.student.email, "score": r.score, "problems_solved": r.problems_solved, "time_taken": r.time_taken, "submitted_at": r.submitted_at.strftime("%Y-%m-%d %H:%M")} for r in results]
-
-@app.post("/api/v1/execute")
-def execute_code(req: CodeExecutionRequest, db: Session = Depends(get_db)):
-    url = "https://judge0-ce.p.rapidapi.com/submissions?base64_encoded=false&wait=true"
-    payload = { "source_code": req.source_code, "language_id": 71, "stdin": req.stdin }
-    headers = { "content-type": "application/json", "X-RapidAPI-Key": "0708d014ebmsh3e0532f99384efbp139119jsn3736fb5bd1c2", "X-RapidAPI-Host": "judge0-ce.p.rapidapi.com" }
-    try:
-        response = requests.post(url, json=payload, headers=headers)
-        return response.json()
-    except Exception as e:
-        print(f"Judge0 Error: {e}")
-        raise HTTPException(status_code=500, detail="Compiler Service Error")
 
 @app.get("/api/v1/courses")
 def get_courses(db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
@@ -491,9 +387,28 @@ def create_module(course_id: int, module: ModuleCreate, db: Session = Depends(ge
 def get_modules(course_id: int, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
     return db.query(models.Module).filter(models.Module.course_id == course_id).order_by(models.Module.order).all()
 
+@app.patch("/api/v1/courses/{course_id}/modules/reorder")
+def reorder_modules(course_id: int, req: ReorderRequest, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
+    for index, m_id in enumerate(req.module_ids):
+        module = db.query(models.Module).filter(models.Module.id == m_id, models.Module.course_id == course_id).first()
+        if module:
+            module.order = index
+    db.commit()
+    return {"message": "Modules Reordered Successfully"}
+
+@app.patch("/api/v1/courses/{course_id}/lessons/reorder")
+def reorder_lessons(course_id: int, req: LessonReorderRequest, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
+    for item in req.items:
+        lesson = db.query(models.ContentItem).filter(models.ContentItem.id == item.lesson_id).first()
+        if lesson:
+            lesson.module_id = item.module_id
+            lesson.order = item.order
+    db.commit()
+    return {"message": "Lessons Reordered Successfully"}
+
 @app.post("/api/v1/content")
 def add_content(content: ContentCreate, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
-    new_content = models.ContentItem(title=content.title, type=content.type, content=content.data_url, order=0, module_id=content.module_id, duration=content.duration, is_mandatory=content.is_mandatory, instructions=content.instructions, test_config=content.test_config)
+    new_content = models.ContentItem(title=content.title, type=content.type, content=content.data_url, order=0, module_id=content.module_id, duration=content.duration, is_mandatory=content.is_mandatory)
     db.add(new_content); db.commit(); return {"message": "Content added"}
 
 @app.patch("/api/v1/courses/{course_id}/publish")
@@ -501,22 +416,46 @@ def publish_course(course_id: int, db: Session = Depends(get_db), current_user: 
     course = db.query(models.Course).filter(models.Course.id == course_id).first()
     course.is_published = True; db.commit(); return {"message": "Published"}
 
+@app.patch("/api/v1/courses/{course_id}/finalize")
+def finalize_course(course_id: int, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
+    course = db.query(models.Course).filter(models.Course.id == course_id, models.Course.instructor_id == current_user.id).first()
+    if not course: raise HTTPException(status_code=404)
+    course.is_finalized = True; db.commit(); return {"message": "Finalized"}
+
+@app.patch("/api/v1/courses/{course_id}/settings")
+def update_course_settings(course_id: int, req: CourseSettingsUpdate, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
+    course = db.query(models.Course).filter(models.Course.id == course_id, models.Course.instructor_id == current_user.id).first()
+    if not course: raise HTTPException(status_code=404)
+    if req.title is not None: course.title = req.title
+    if req.description is not None: course.description = req.description
+    if req.price is not None: course.price = req.price
+    
+    if req.image_url is not None: 
+        course.image_url = None if req.image_url == "" else req.image_url
+        
+    db.commit()
+    return {"message": "Settings Updated"}
+
 @app.get("/api/v1/courses/{course_id}/player")
 def get_course_player(course_id: int, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
     course = db.query(models.Course).filter(models.Course.id == course_id).first()
     if not course: raise HTTPException(status_code=404)
     
     enrollment = db.query(models.Enrollment).filter(models.Enrollment.user_id == current_user.id, models.Enrollment.course_id == course_id).first()
-    
     if not enrollment and current_user.role != "instructor": raise HTTPException(status_code=403)
     
-    if enrollment and enrollment.enrollment_type == "trial" and enrollment.expiry_date and datetime.utcnow() > enrollment.expiry_date:
-        raise HTTPException(status_code=402, detail="Trial Expired")
-    
-    # ✅ FIX: Added test_config, instructions, and other fields to the response
+    # Fetch completed lesson IDs for this specific user
+    completed_records = db.query(models.LessonProgress).filter(models.LessonProgress.user_id == current_user.id).all()
+    completed_lesson_ids = [record.content_item_id for record in completed_records]
+
     return {
         "id": course.id, 
         "title": course.title, 
+        "description": course.description,
+        "price": course.price,
+        "image_url": course.image_url,
+        "is_finalized": getattr(course, "is_finalized", False),
+        "completed_lessons": completed_lesson_ids, # <-- INJECTED PROGRESS DATA
         "modules": [
             {
                 "id": m.id, 
@@ -527,8 +466,6 @@ def get_course_player(course_id: int, db: Session = Depends(get_db), current_use
                         "title": c.title, 
                         "type": c.type, 
                         "url": c.content, 
-                        "test_config": c.test_config,   # <--- CRITICAL FIX FOR CODE ARENA
-                        "instructions": c.instructions, # <--- CRITICAL FIX FOR ASSIGNMENTS
                         "duration": c.duration,
                         "is_mandatory": c.is_mandatory
                     } for c in m.items
@@ -550,6 +487,26 @@ def enroll_student(course_id: int, req: EnrollmentRequest, db: Session = Depends
 @app.get("/api/v1/generate-pdf/{course_id}")
 def generate_pdf_endpoint(course_id: int, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
     course = db.query(models.Course).filter(models.Course.id == course_id).first()
+    if not course: 
+        raise HTTPException(status_code=404, detail="Course not found")
+        
+    if getattr(course, "is_finalized", False) is False:
+        raise HTTPException(status_code=403, detail="Certificates are locked until the instructor finalizes the course.")
+
+    # Get total lesson IDs in the course
+    all_lesson_ids = [lesson.id for module in course.modules for lesson in module.items]
+    
+    # Get student's completed lesson IDs
+    completed_records = db.query(models.LessonProgress).filter(
+        models.LessonProgress.user_id == current_user.id
+    ).all()
+    completed_lesson_ids = set([r.content_item_id for r in completed_records])
+    
+    # Verify completion
+    for lid in all_lesson_ids:
+        if lid not in completed_lesson_ids:
+            raise HTTPException(status_code=403, detail="You must complete all lessons before generating your certificate.")
+
     pdf = create_certificate_pdf(current_user.full_name, course.title, datetime.now().strftime("%B %d, %Y"))
     return StreamingResponse(pdf, media_type="application/pdf")
 
@@ -584,60 +541,27 @@ def create_payment_order(data: dict = Body(...)):
     order = client.order.create(data=order_data)
     return order
 
-@app.post("/api/v1/submit-assignment")
-async def submit_assignment(
-    file: UploadFile = File(...),
-    lesson_title: str = Form(...), 
-    course_title: str = Form(...),
-    db: Session = Depends(get_db),
-    # ✅ FIX: Removed 'auth.' prefix here
-    current_user: models.User = Depends(get_current_user)
-):
-    print(f"📥 Receiving Assignment: {file.filename} from {current_user.full_name}")
 
-    # 1. Look up the Assignment in DB to find the Instructor's Drive Link
-    # We search for the content item by title and type
-    assignment_data = db.query(models.ContentItem).filter(
-        models.ContentItem.title == lesson_title,
-        models.ContentItem.type == "assignment"
+
+
+@app.post("/api/v1/progress/toggle")
+def toggle_lesson_progress(req: ProgressToggle, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
+    # Check if already completed
+    existing = db.query(models.LessonProgress).filter(
+        models.LessonProgress.user_id == current_user.id,
+        models.LessonProgress.content_item_id == req.lesson_id
     ).first()
-
-    drive_status = "Not Uploaded"
     
-    # 2. Read the file
-    content = await file.read()
+    if existing:
+        return {"status": "already_completed"}
     
-    # 3. Create a unique filename (Student Name + Original File Name)
-    safe_filename = f"{current_user.full_name}_{file.filename}"
+    # Mark as complete
+    progress = models.LessonProgress(user_id=current_user.id, content_item_id=req.lesson_id)
+    db.add(progress)
+    db.commit()
+    return {"status": "completed"}
 
-    # 4. Attempt Upload to Drive
-    if assignment_data and assignment_data.content: # Use .content instead of .data_url if model uses content
-        instructor_folder_link = assignment_data.content # Changed to match model field 'content'
-        print(f"🔗 Found Target Drive Link: {instructor_folder_link}")
-        
-        # Create a stream for the upload function
-        file_stream = io.BytesIO(content)
-        
-        # 🚀 THE MAGIC UPLOAD
-        file_id = upload_file_to_drive(file_stream, safe_filename, instructor_folder_link)
-        
-        if file_id:
-            drive_status = "✅ Successfully sent to Instructor's Drive"
-        else:
-            drive_status = "⚠️ Drive Upload Failed (Check Backend Console)"
-    else:
-        print("⚠️ No Drive Link found in database for this assignment.")
-        drive_status = "Skipped (No Folder Link Configured)"
 
-    # 5. Local Backup (Optional but safe)
-    os.makedirs("assignments_backup", exist_ok=True)
-    with open(f"assignments_backup/{safe_filename}", "wb") as f:
-        f.write(content)
-
-    return {
-        "message": "Assignment Submitted Successfully",
-        "drive_status": drive_status
-    }
 
 @app.get("/api/v1/admin/students")
 def get_all_students(db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
@@ -674,6 +598,135 @@ def get_all_students(db: Session = Depends(get_db), current_user: models.User = 
         
     return real_data
 
+@app.post("/api/v1/admin/admit-student")
+def admit_student(req: AdmitStudentRequest, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
+    if current_user.role != "instructor":
+        raise HTTPException(status_code=403, detail="Access Denied")
+    
+    # Check if student already exists
+    existing = db.query(models.User).filter(models.User.email == req.email).first()
+    if existing:
+        raise HTTPException(status_code=400, detail="A user with this email already exists.")
+    
+    # Generate password if not provided
+    temp_pass = req.password if req.password else generate_random_password()
+    
+    # Create student user
+    new_student = models.User(
+        full_name=req.full_name,
+        email=req.email,
+        hashed_password=get_password_hash(temp_pass),
+        role="student",
+        status="Active",
+        temp_password=temp_pass
+    )
+    db.add(new_student)
+    db.commit()
+    db.refresh(new_student)
+    
+    # Auto-enroll in selected courses
+    for course_id in req.course_ids:
+        course = db.query(models.Course).filter(models.Course.id == course_id).first()
+        if course:
+            enrollment = models.Enrollment(
+                user_id=new_student.id,
+                course_id=course_id,
+                enrollment_type="paid"
+            )
+            db.add(enrollment)
+    
+    db.commit()
+    
+    return {
+        "message": f"Student {req.full_name} admitted successfully",
+        "student_id": new_student.id,
+        "temp_password": temp_pass
+    }
+
+# --- REPLACE THIS ENDPOINT IN main.py ---
+@app.get("/api/v1/student/dashboard")
+def get_student_dashboard(db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
+    # 1. Active Courses
+    enrollments = db.query(models.Enrollment).filter(models.Enrollment.user_id == current_user.id).all()
+    
+    # Pre-fetch completed lesson IDs once
+    completed_records = db.query(models.LessonProgress).filter(models.LessonProgress.user_id == current_user.id).all()
+    completed_lesson_ids = set(record.content_item_id for record in completed_records)
+
+    enrolled_courses_with_progress = []
+    
+    # Calculate progress for each enrollment
+    for e in enrollments:
+        total_lessons = 0
+        completed_lessons = 0
+        for module in e.course.modules:
+            for lesson in module.items:
+                total_lessons += 1
+                if lesson.id in completed_lesson_ids:
+                    completed_lessons += 1
+        
+        # Avoid division by zero
+        progress_percentage = 0
+        if total_lessons > 0:
+            progress_percentage = round((completed_lessons / total_lessons) * 100)
+            
+        enrolled_courses_with_progress.append({
+            "id": e.course_id,
+            "title": e.course.title,
+            "category": "Technology", # Placeholder
+            "progress": progress_percentage,
+            "instructor": e.course.instructor.full_name
+        })
+
+    # 2. Recommended Courses (Placeholder logic)
+    all_courses = db.query(models.Course).limit(2).all()
+    recommended = [{"id": c.id, "title": c.title, "instructor": c.instructor.full_name} for c in all_courses]
+
+    # 3. Leaderboard (Placeholder logic)
+    leaderboard = [
+        {"id": 1, "name": "Aiswarya.S", "points": 1400},
+        {"id": 2, "name": "Vishaagan", "points": 1390},
+        {"id": 3, "name": "Ajai", "points": 1200},
+        {"id": 4, "name": "Kavyanjali", "points": 1100},
+    ]
+
+    return {
+        "user_name": current_user.full_name,
+        "enrolled_courses": enrolled_courses_with_progress,
+        "recommended_courses": recommended,
+        "leaderboard": leaderboard
+    }
+
+@app.patch("/api/v1/admin/students/{user_id}/name")
+def update_student_name(user_id: int, request: dict = Body(...), db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
+    if current_user.role != "instructor": raise HTTPException(status_code=403, detail="Access Denied")
+    student = db.query(models.User).filter(models.User.id == user_id).first()
+    if not student: raise HTTPException(status_code=404)
+    student.full_name = request.get("full_name", student.full_name)
+    db.commit()
+    return {"message": "Name updated"}
+
+@app.patch("/api/v1/admin/students/{user_id}/status")
+def update_student_status(user_id: int, request: dict = Body(...), db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
+    if current_user.role != "instructor": raise HTTPException(status_code=403, detail="Access Denied")
+    student = db.query(models.User).filter(models.User.id == user_id).first()
+    if not student: raise HTTPException(status_code=404)
+    student.status = request.get("status", student.status)
+    db.commit()
+    return {"message": "Status updated"}
+
+@app.patch("/api/v1/admin/students/{user_id}/reset-password")
+def reset_student_password(user_id: int, request: dict = Body(...), db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
+    if current_user.role != "instructor": raise HTTPException(status_code=403, detail="Access Denied")
+    student = db.query(models.User).filter(models.User.id == user_id).first()
+    if not student: raise HTTPException(status_code=404)
+    new_pass = request.get("password")
+    if new_pass:
+        student.hashed_password = get_password_hash(new_pass)
+        student.temp_password = new_pass
+        db.commit()
+    return {"message": "Password reset successfully"}
+
 @app.delete("/api/v1/admin/students/{user_id}")
 def delete_student(user_id: int, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
     if current_user.role != "instructor": 
@@ -685,7 +738,6 @@ def delete_student(user_id: int, db: Session = Depends(get_db), current_user: mo
     
     # Optional: Delete their enrollments first to be clean
     db.query(models.Enrollment).filter(models.Enrollment.user_id == user_id).delete()
-    db.query(models.TestResult).filter(models.TestResult.user_id == user_id).delete()
     
     # Delete the user
     db.delete(student)
@@ -709,6 +761,61 @@ def delete_course(course_id: int, db: Session = Depends(get_db), current_user: m
     db.commit()
     
     return {"message": "Course deleted successfully"}
+
+
+
+@app.get("/api/v1/meetings/instructor")
+def list_instructor_meetings(db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
+    if current_user.role != "instructor": raise HTTPException(status_code=403, detail="Not an instructor")
+    meetings = db.query(models.Meeting).filter(models.Meeting.instructor_id == current_user.id).all()
+    # Add course_title for the frontend
+    res = []
+    for m in meetings:
+        res.append({
+            "id": m.id, "course_id": m.course_id, "course_title": m.course.title,
+            "title": m.title, "agenda": m.agenda, "start_time": m.start_time,
+            "duration_minutes": m.duration_minutes, "meeting_link": m.link
+        })
+    return res
+
+@app.get("/api/v1/meetings/student")
+def list_student_meetings(db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
+    # Only show meetings for courses the student is enrolled in
+    enrolled_course_ids = [e.course_id for e in current_user.enrollments]
+    meetings = db.query(models.Meeting).filter(models.Meeting.course_id.in_(enrolled_course_ids)).all()
+    res = []
+    for m in meetings:
+        res.append({
+            "id": m.id, "course_id": m.course_id, "course_title": m.course.title,
+            "title": m.title, "agenda": m.agenda, "start_time": m.start_time,
+            "duration_minutes": m.duration_minutes, "meeting_link": m.link,
+            "instructor": m.instructor.full_name
+        })
+    return res
+
+@app.post("/api/v1/meetings")
+def schedule_meeting(meeting: MeetingCreate, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
+    if current_user.role != "instructor": raise HTTPException(status_code=403, detail="Access Denied")
+    
+    # Generate Jitsi Meet Link (free, instant, no API keys)
+    jitsi_link = create_jitsi_meeting(topic=meeting.title)
+    
+    new_meeting = models.Meeting(
+        **meeting.dict(),
+        link=jitsi_link,
+        instructor_id=current_user.id
+    )
+    db.add(new_meeting); db.commit(); db.refresh(new_meeting)
+    return {"message": "Meeting scheduled with Jitsi Meet", "meeting": {
+        "id": new_meeting.id, "meeting_link": new_meeting.link
+    }}
+
+@app.delete("/api/v1/meetings/{meeting_id}")
+def delete_meeting(meeting_id: int, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
+    if current_user.role != "instructor": raise HTTPException(status_code=403, detail="Access Denied")
+    meeting = db.query(models.Meeting).filter(models.Meeting.id == meeting_id).first()
+    if not meeting: raise HTTPException(status_code=404)
+    db.delete(meeting); db.commit(); return {"message": "Meeting deleted"}
 
 @app.get("/")
 def read_root(): return {"status": "online", "message": "iQmath API Active 🟢"}

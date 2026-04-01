@@ -1,20 +1,47 @@
-from database import SessionLocal
+# Save this file as: backend/force_instructor.py
+from sqlalchemy.orm import Session
+from database import SessionLocal, engine
 import models
+from passlib.context import CryptContext
 
-# 1. Connect to Database
-db = SessionLocal()
+# 1. Ensure tables exist
+models.Base.metadata.create_all(bind=engine)
 
-# 2. Find your user (Using the email from your screenshot)
-email = "sadhanashreya28@gmail.com" 
-user = db.query(models.User).filter(models.User.email == email).first()
+# 2. Setup Password Hashing (Same as your app)
+pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
-# 3. Force change the role
-if user:
-    print(f"🧐 Current Role: {user.role}")
-    user.role = "instructor"
-    db.commit()
-    print(f"✅ SUCCESS: {user.email} has been forcefully promoted to INSTRUCTOR.")
-else:
-    print(f"❌ Error: User {email} not found. Did you delete the db again?")
+def create_admin_direct():
+    db = SessionLocal()
+    
+    target_email = "instructor@iqmath.com"
+    target_password = "password123"
+    
+    print(f"Checking for user: {target_email}...")
 
-db.close()
+    # 3. Check if user already exists
+    user = db.query(models.User).filter(models.User.email == target_email).first()
+    
+    if user:
+        print("User found! Updating role to 'instructor'...")
+        user.role = "instructor"  # <--- FORCE THE ROLE
+        db.commit()
+        print("✅ Success! User role updated.")
+    else:
+        print("User not found. Creating new Instructor...")
+        hashed_pw = pwd_context.hash(target_password)
+        
+        new_user = models.User(
+            email=target_email,
+            full_name="Head Instructor",
+            hashed_password=hashed_pw,
+            role="instructor" # <--- FORCE THE ROLE
+        )
+        db.add(new_user)
+        db.commit()
+        print("✅ Success! New Instructor account created.")
+        print(f"Login details: {target_email} / {target_password}")
+
+    db.close()
+
+if __name__ == "__main__":
+    create_admin_direct()

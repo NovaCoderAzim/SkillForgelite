@@ -1,72 +1,161 @@
-import { useState, useEffect } from "react";
+import React, { useState, useEffect } from "react";
 import { useParams, useNavigate } from "react-router-dom";
+import { motion, AnimatePresence } from "framer-motion";
 import axios from "axios";
-import { 
-  Plus, ArrowLeft, Video, HelpCircle, Zap, FileText, 
-  Edit3, Layout, X, Link, Clock, Radio, 
-  AlertCircle, Trash2, CheckCircle, Code
+import { DragDropContext, Droppable, Draggable } from "@hello-pangea/dnd";
+import {
+  ArrowLeft, Video, HelpCircle, FileText,
+  Trash2, Edit3, Layout, ChevronDown, Plus, 
+  X, AlertCircle, CheckCircle, Clock, Lock, BarChart, GripVertical, Save, Users, Award, TrendingUp, Image as ImageIcon, Zap
 } from "lucide-react";
 
-interface Module {
-  id: number;
-  title: string;
-  order: number;
-}
-
-// ✅ NEW: Structure for Multiple Problems
-interface CodeProblem {
-  title: string;
-  description: string;
-  difficulty: string;
-  testCases: { input: string; output: string }[];
-}
+const getLessonIcon = (type: string) => {
+  switch (type) {
+    case 'video': return <Video size={18} className="text-blue-500" />;
+    case 'note': return <FileText size={18} className="text-amber-500" />;
+    case 'quiz': return <HelpCircle size={18} className="text-emerald-500" />;
+    default: return <FileText size={18} className="text-slate-500" />;
+  }
+};
 
 const CourseBuilder = () => {
   const { courseId } = useParams();
   const navigate = useNavigate();
-  
-  // --- CORE STATE ---
-  const [modules, setModules] = useState<Module[]>([]);
-  const [newModuleTitle, setNewModuleTitle] = useState("");
-  const [showAddModule, setShowAddModule] = useState(false);
+
+  // Course State
+  const [courseTitle, setCourseTitle] = useState("Loading...");
+  const [courseDescription, setCourseDescription] = useState("");
+  const [courseImageUrl, setCourseImageUrl] = useState("");
+  const [modules, setModules] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [isPublished, setIsPublished] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
-  const [selectedModuleId, setSelectedModuleId] = useState<number | null>(null);
+  const [isFinalized, setIsFinalized] = useState(false);
+  const [showFinalizeModal, setShowFinalizeModal] = useState(false);
+  const [finalizeConfirmation, setFinalizeConfirmation] = useState("");
 
-  // --- MODAL STATE ---
-  const [activeModal, setActiveModal] = useState<string | null>(null);
-  const [itemTitle, setItemTitle] = useState("");
-  const [itemUrl, setItemUrl] = useState(""); 
-  const [itemInstructions, setItemInstructions] = useState("");
-  const [duration, setDuration] = useState(""); 
-  const [isMandatory, setIsMandatory] = useState(false);
-  
-  // ✅ FIX: State for Array of Problems (Up to 3)
-  const [problems, setProblems] = useState<CodeProblem[]>([
-    { title: "", description: "", difficulty: "Easy", testCases: [{ input: "", output: "" }] }
-  ]);
-  const [activeProblemIndex, setActiveProblemIndex] = useState(0);
-
+  // UI State
+  const [expandedModules, setExpandedModules] = useState<number[]>([]);
+  const [activeTab, setActiveTab] = useState("Curriculum");
   const [toast, setToast] = useState({ show: false, message: "", type: "success" });
+  const [isSavingOrder, setIsSavingOrder] = useState(false);
 
-  const brand = { 
-    blue: "#005EB8", green: "#87C232", bg: "#E2E8F0", 
-    cardBg: "#F8FAFC", border: "#cbd5e1", textMain: "#1e293b", textLight: "#64748b" 
-  };
+  // Settings & Pricing State
+  const [priceType, setPriceType] = useState("Free");
+  const [priceAmount, setPriceAmount] = useState("0");
+  const [isSavingSettings, setIsSavingSettings] = useState(false);
+
+  // Add Module State
+  const [showAddModule, setShowAddModule] = useState(false);
+  const [newModuleTitle, setNewModuleTitle] = useState("");
+
+  // Content Selection Modal
+  const [showContentPicker, setShowContentPicker] = useState<number | null>(null);
+
+  // Add/Edit Item Modal State
+  const [activeModal, setActiveModal] = useState<string | null>(null);
+  const [selectedModuleId, setSelectedModuleId] = useState<number | null>(null);
+  const [editingItem, setEditingItem] = useState<any>(null);
+
+  const [itemTitle, setItemTitle] = useState("");
+  const [itemUrl, setItemUrl] = useState("");
+  const [duration, setDuration] = useState("");
+  const [isMandatory, setIsMandatory] = useState(false);
 
   const triggerToast = (message: string, type: "success" | "error" = "success") => {
     setToast({ show: true, message, type });
-    setTimeout(() => setToast({ ...toast, show: false }), 3000);
+    setTimeout(() => setToast({ show: false, message: "", type }), 2500);
   };
 
-  useEffect(() => { fetchModules(); }, [courseId]);
+  useEffect(() => {
+    fetchCourseData();
+    fetchPublishedState();
+  }, [courseId]);
 
-  const fetchModules = async () => {
+  const fetchPublishedState = async () => {
     try {
       const token = localStorage.getItem("token");
-      const res = await axios.get(`http://127.0.0.1:8000/api/v1/courses/${courseId}/modules`, { headers: { Authorization: `Bearer ${token}` } });
-      setModules(res.data);
-      if (res.data.length > 0 && !selectedModuleId) setSelectedModuleId(res.data[0].id);
-    } catch (err) { console.error("Failed to load modules", err); }
+      const res = await axios.get("http://127.0.0.1:8000/api/v1/courses", { headers: { Authorization: `Bearer ${token}` } });
+      const currentCourse = res.data.find((c: any) => c.id === Number(courseId));
+      if (currentCourse) {
+        setIsPublished(currentCourse.is_published);
+      }
+    } catch (e) { console.error(e); }
+  };
+
+  const fetchCourseData = async () => {
+    setLoading(true);
+    try {
+      const token = localStorage.getItem("token");
+      const res = await axios.get(`http://127.0.0.1:8000/api/v1/courses/${courseId}/player`, { headers: { Authorization: `Bearer ${token}` } });
+      setCourseTitle(res.data.title);
+      setCourseDescription(res.data.description || "A comprehensive course designed to help students master the fundamentals.");
+      setPriceAmount(res.data.price ? res.data.price.toString() : "0");
+      setPriceType(res.data.price > 0 ? "Paid" : "Free");
+      setCourseImageUrl(res.data.image_url || "");
+
+      setModules(res.data.modules);
+      setIsFinalized(res.data.is_finalized || false);
+      if (res.data.modules.length > 0) {
+        setExpandedModules(res.data.modules.map((m: any) => m.id));
+      }
+    } catch (err) {
+      console.error("Failed to load curriculum", err);
+      triggerToast("Failed to load course details", "error");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const onDragEnd = async (result: any) => {
+    if (!result.destination) return;
+    if (isFinalized) return;
+    const { source, destination, type } = result;
+    if (destination.index === source.index && destination.droppableId === source.droppableId) return;
+
+    if (type === "module") {
+      const newModules = Array.from(modules);
+      const [reorderedItem] = newModules.splice(source.index, 1);
+      newModules.splice(destination.index, 0, reorderedItem);
+      setModules(newModules);
+
+      setIsSavingOrder(true);
+      try {
+        const token = localStorage.getItem("token");
+        await axios.patch(`http://127.0.0.1:8000/api/v1/courses/${courseId}/modules/reorder`, {
+          module_ids: newModules.map(m => m.id)
+        }, { headers: { Authorization: `Bearer ${token}` } });
+      } catch (err) { fetchCourseData(); } finally { setIsSavingOrder(false); }
+
+    } else if (type === "lesson") {
+      const newModules = Array.from(modules);
+      const sourceModuleIndex = newModules.findIndex(m => `module-${m.id}` === source.droppableId);
+      const destModuleIndex = newModules.findIndex(m => `module-${m.id}` === destination.droppableId);
+
+      if (sourceModuleIndex === -1 || destModuleIndex === -1) return;
+
+      const sourceLessons = Array.from(newModules[sourceModuleIndex].lessons || []);
+      const destLessons = source.droppableId === destination.droppableId ? sourceLessons : Array.from(newModules[destModuleIndex].lessons || []);
+
+      const [reorderedLesson] = sourceLessons.splice(source.index, 1);
+      destLessons.splice(destination.index, 0, reorderedLesson);
+
+      newModules[sourceModuleIndex].lessons = sourceLessons;
+      if (source.droppableId !== destination.droppableId) newModules[destModuleIndex].lessons = destLessons;
+      setModules(newModules);
+
+      const affectedLessons: any[] = [];
+      newModules[sourceModuleIndex].lessons.forEach((l: any, idx: number) => affectedLessons.push({ lesson_id: l.id, module_id: newModules[sourceModuleIndex].id, order: idx }));
+      if (source.droppableId !== destination.droppableId) {
+        newModules[destModuleIndex].lessons.forEach((l: any, idx: number) => affectedLessons.push({ lesson_id: l.id, module_id: newModules[destModuleIndex].id, order: idx }));
+      }
+
+      setIsSavingOrder(true);
+      try {
+        const token = localStorage.getItem("token");
+        await axios.patch(`http://127.0.0.1:8000/api/v1/courses/${courseId}/lessons/reorder`, { items: affectedLessons }, { headers: { Authorization: `Bearer ${token}` } });
+      } catch (err) { fetchCourseData(); } finally { setIsSavingOrder(false); }
+    }
   };
 
   const handleAddModule = async () => {
@@ -74,8 +163,7 @@ const CourseBuilder = () => {
     try {
       const token = localStorage.getItem("token");
       await axios.post(`http://127.0.0.1:8000/api/v1/courses/${courseId}/modules`, { title: newModuleTitle, order: modules.length + 1 }, { headers: { Authorization: `Bearer ${token}` } });
-      setNewModuleTitle(""); setShowAddModule(false); fetchModules();
-      triggerToast("Module added successfully!", "success");
+      setNewModuleTitle(""); setShowAddModule(false); fetchCourseData(); triggerToast("Module added!", "success");
     } catch (err) { triggerToast("Error adding module", "error"); }
   };
 
@@ -84,235 +172,317 @@ const CourseBuilder = () => {
     try {
       const token = localStorage.getItem("token");
       await axios.patch(`http://127.0.0.1:8000/api/v1/courses/${courseId}/publish`, {}, { headers: { Authorization: `Bearer ${token}` } });
-      triggerToast("🎉 Course Published! It is now live.", "success");
-      setTimeout(() => navigate("/dashboard/courses"), 2000);
-    } catch (err) { triggerToast("Error publishing course.", "error"); } finally { setIsPublishing(false); }
+      setIsPublished(true); triggerToast("Published!", "success");
+    } catch (err) { triggerToast("Error publishing", "error"); } finally { setIsPublishing(false); }
   };
 
-  // --- PROBLEM MANAGEMENT LOGIC ---
-  const updateActiveProblem = (field: keyof CodeProblem, value: any) => {
-    const updatedProblems = [...problems];
-    // @ts-ignore
-    updatedProblems[activeProblemIndex] = { ...updatedProblems[activeProblemIndex], [field]: value };
-    setProblems(updatedProblems);
+  const handleFinalize = async () => {
+    if (finalizeConfirmation !== "FINALIZE") return triggerToast("Type FINALIZE to confirm", "error");
+    try {
+      const token = localStorage.getItem("token");
+      await axios.patch(`http://127.0.0.1:8000/api/v1/courses/${courseId}/finalize`, {}, { headers: { Authorization: `Bearer ${token}` } });
+      setIsFinalized(true); setShowFinalizeModal(false); triggerToast("Finalized!", "success");
+    } catch (err) { triggerToast("Error finalizing", "error"); }
   };
 
-  const addProblem = () => {
-    if (problems.length >= 3) {
-      triggerToast("Maximum 3 problems allowed per test.", "error");
-      return;
-    }
-    setProblems([...problems, { title: "", description: "", difficulty: "Easy", testCases: [{ input: "", output: "" }] }]);
-    setActiveProblemIndex(problems.length);
+  const handleDeleteItem = async (itemId: number) => {
+    if (isFinalized || !confirm("Delete this item?")) return;
+    try {
+      const token = localStorage.getItem("token");
+      await axios.delete(`http://127.0.0.1:8000/api/v1/content/${itemId}`, { headers: { Authorization: `Bearer ${token}` } });
+      fetchCourseData(); triggerToast("Deleted", "success");
+    } catch (err) { triggerToast("Error deleting", "error"); }
   };
 
-  const removeProblem = (index: number) => {
-    if (problems.length === 1) return triggerToast("At least one problem is required.", "error");
-    const updated = problems.filter((_, i) => i !== index);
-    setProblems(updated);
-    setActiveProblemIndex(0);
+  const handleEditStart = (item: any) => {
+    if (isFinalized) return;
+    setEditingItem(item); setActiveModal("EditItem"); setItemTitle(item.title || ""); setItemUrl(item.url || "");
   };
 
-  // --- TEST CASE LOGIC ---
-  const addTestCase = () => {
-    const updatedProblems = [...problems];
-    updatedProblems[activeProblemIndex].testCases.push({ input: "", output: "" });
-    setProblems(updatedProblems);
+  const handleEditSave = async () => {
+    if (!editingItem) return;
+    try {
+      const token = localStorage.getItem("token");
+      await axios.patch(`http://127.0.0.1:8000/api/v1/content/${editingItem.id}`, { title: itemTitle, url: itemUrl }, { headers: { Authorization: `Bearer ${token}` } });
+      setEditingItem(null); setActiveModal(null); fetchCourseData(); triggerToast("Updated!", "success");
+    } catch (err) { triggerToast("Error updating", "error"); }
   };
 
-  const updateTestCase = (tcIndex: number, field: "input" | "output", val: string) => {
-    const updatedProblems = [...problems];
-    updatedProblems[activeProblemIndex].testCases[tcIndex][field] = val;
-    setProblems(updatedProblems);
-  };
-
-  const removeTestCase = (tcIndex: number) => {
-    const updatedProblems = [...problems];
-    updatedProblems[activeProblemIndex].testCases = updatedProblems[activeProblemIndex].testCases.filter((_, i) => i !== tcIndex);
-    setProblems(updatedProblems);
-  };
-
-  // ✅ MAIN SAVE LOGIC
   const saveContentItem = async () => {
-    if (!selectedModuleId) return triggerToast("Select a module from the sidebar first!", "error");
-    if (!itemTitle.trim()) return triggerToast("Please enter a title for this item.", "error");
-
+    if (!selectedModuleId || !itemTitle.trim()) return triggerToast("Module/Title missing", "error");
     const token = localStorage.getItem("token");
     const typeKey = activeModal?.toLowerCase().replace(" ", "_") || "video";
 
-    const payload: any = {
-      title: itemTitle,
-      type: typeKey,
-      data_url: itemUrl,
-      duration: duration ? parseInt(duration) : null,
-      is_mandatory: isMandatory,
-      instructions: itemInstructions,
-      module_id: selectedModuleId
-    };
-
-    // ✅ FIX: Package multiple problems into one JSON string
-    if (activeModal === "Code Test") {
-        for (let i = 0; i < problems.length; i++) {
-          if (!problems[i].title.trim()) return triggerToast(`Problem ${i + 1} is missing a title!`, "error");
-          if (!problems[i].description.trim()) return triggerToast(`Problem ${i + 1} is missing a description!`, "error");
-        }
-        const config = { problems: problems };
-        payload.test_config = JSON.stringify(config); 
-    }
-
     try {
-      await axios.post(`http://127.0.0.1:8000/api/v1/content`, payload, { headers: { Authorization: `Bearer ${token}` } });
-      triggerToast(`✅ ${activeModal} added successfully!`, "success");
-      setActiveModal(null); resetForm();
-    } catch (err) { triggerToast("Failed to save.", "error"); }
+      await axios.post(`http://127.0.0.1:8000/api/v1/content`, {
+        title: itemTitle, type: typeKey, data_url: itemUrl, duration: duration ? parseInt(duration) : null,
+        is_mandatory: isMandatory, module_id: selectedModuleId
+      }, { headers: { Authorization: `Bearer ${token}` } });
+      triggerToast("Added!", "success"); setActiveModal(null); resetForm(); fetchCourseData();
+    } catch (err) { triggerToast("Error saving", "error"); }
+  };
+
+  const handleSaveSettings = async () => {
+    setIsSavingSettings(true);
+    try {
+      const token = localStorage.getItem("token");
+      await axios.patch(`http://127.0.0.1:8000/api/v1/courses/${courseId}/settings`, {
+        title: courseTitle, description: courseDescription, price: priceType === "Paid" ? parseInt(priceAmount) || 0 : 0, image_url: courseImageUrl
+      }, { headers: { Authorization: `Bearer ${token}` } });
+      triggerToast("Saved!", "success");
+    } catch (err) { triggerToast("Error saving", "error"); } finally { setIsSavingSettings(false); }
   };
 
   const resetForm = () => {
-    setItemTitle(""); setItemUrl(""); setItemInstructions(""); setDuration(""); setIsMandatory(false);
-    setProblems([{ title: "", description: "", difficulty: "Easy", testCases: [{ input: "", output: "" }] }]);
-    setActiveProblemIndex(0);
+    setItemTitle(""); setItemUrl(""); setDuration(""); setIsMandatory(false); setEditingItem(null);
   };
 
+  const toggleModule = (id: number) => setExpandedModules(prev => prev.includes(id) ? prev.filter(m => m !== id) : [...prev, id]);
+
+  const tabs = [
+    { name: "Curriculum", icon: <Layout size={18} /> },
+    { name: "Analytics", icon: <BarChart size={18} /> },
+    { name: "Pricing", icon: <Zap size={18} /> },
+    { name: "Settings", icon: <Edit3 size={18} /> },
+  ];
+
+  const contentTypes = [
+    { type: "Video", icon: <Video size={24} className="text-blue-600" />, desc: "YouTube Link" },
+    { type: "Note", icon: <FileText size={24} className="text-amber-600" />, desc: "Link to PDF/Docs" },
+    { type: "Quiz", icon: <HelpCircle size={24} className="text-emerald-600" />, desc: "Google Form" },
+  ];
+
   return (
-    <div style={{ maxWidth: "1400px", margin: "0 auto", paddingBottom: "100px", background: brand.bg, minHeight: "100vh" }}>
-      <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "32px", background: brand.cardBg, padding: "16px 40px", borderBottom: `1px solid ${brand.border}`, position: "sticky", top: 0, zIndex: 50 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: "20px" }}>
-          <button onClick={() => navigate("/dashboard/courses")} style={{ background: "#E2E8F0", border: "none", padding: "10px", borderRadius: "50%", cursor: "pointer" }}><ArrowLeft size={20} color={brand.textMain} /></button>
-          <div>
-            <h2 style={{ fontSize: "20px", fontWeight: "800", color: brand.textMain, margin: 0 }}>Course Curriculum Builder</h2>
+    <div className="min-h-screen bg-slate-50/50 flex flex-col font-sans text-slate-900">
+      <header className="sticky top-0 z-40 bg-white/80 backdrop-blur-xl border-b border-slate-200 w-full shadow-sm">
+        <div className="max-w-[1400px] mx-auto px-6 h-20 flex items-center justify-between">
+          <div className="flex items-center gap-4">
+            <button onClick={() => navigate("/dashboard/courses")} className="p-2.5 rounded-full hover:bg-slate-100 text-slate-600 transition-colors"><ArrowLeft size={24} /></button>
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="text-xl font-bold tracking-tight">{courseTitle}</h1>
+                {isFinalized && <span className="bg-slate-800 text-white text-xs px-2 py-0.5 rounded flex items-center gap-1 font-bold tracking-wider"><Lock size={12} /> FINALIZED</span>}
+              </div>
+              <p className="text-sm text-slate-500 font-medium">{isPublished ? "Live - Published" : "Draft"}</p>
+            </div>
           </div>
-        </div>
-        <div style={{ display: "flex", gap: "12px" }}>
-           <button onClick={() => navigate(`/dashboard/course/${courseId}/preview`)} style={{ padding: "10px 20px", background: "white", color: "#005EB8", border: "1px solid #005EB8", borderRadius: "8px", fontWeight: "600", cursor: "pointer" }}>Preview & Manage</button>
-           <button onClick={handlePublish} disabled={isPublishing} style={{ padding: "12px 32px", borderRadius: "10px", border: "none", background: brand.green, color: "white", fontWeight: "800", cursor: "pointer" }}>{isPublishing ? "Publishing..." : "Publish Course"}</button>
+          <div className="flex items-center gap-3">
+            <button onClick={handlePublish} disabled={isPublishing} className="px-6 py-2.5 rounded-xl text-white font-bold transition-all bg-emerald-600 hover:bg-emerald-700 shadow-md">
+                {isPublishing ? "..." : isPublished ? "Republish" : "Publish"}
+            </button>
+            {!isFinalized && <button onClick={() => setShowFinalizeModal(true)} className="px-6 py-2.5 rounded-xl border border-red-200 bg-red-50 text-red-600 font-bold hover:bg-red-100 transition-all text-sm"><Lock size={18} className="inline mr-1" /> Finalize</button>}
+          </div>
         </div>
       </header>
 
-      <div style={{ display: "grid", gridTemplateColumns: "350px 1fr", gap: "40px", padding: "0 40px" }}>
-        <aside style={{ background: brand.cardBg, borderRadius: "16px", border: `1px solid ${brand.border}`, padding: "24px", height: "fit-content" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "20px" }}>
-            <h3 style={{ fontSize: "16px", fontWeight: "800" }}>Curriculum</h3>
-            <button onClick={() => setActiveModal("Heading")} style={{ color: brand.blue, background: "none", border: "none", fontSize: "12px", fontWeight: "700", cursor: "pointer" }}>+ New Heading</button>
-          </div>
-          <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-            {modules.map((m) => (
-              <div key={m.id} onClick={() => setSelectedModuleId(m.id)} style={{ display: "flex", alignItems: "center", gap: "12px", padding: "14px", background: selectedModuleId === m.id ? "#E2E8F0" : "white", borderRadius: "12px", border: selectedModuleId === m.id ? `1.5px solid ${brand.blue}` : `1px solid ${brand.border}`, cursor: "pointer", transition: "all 0.2s ease" }}>
-                <Layout size={18} color={selectedModuleId === m.id ? brand.blue : brand.textLight} />
-                <span style={{ fontSize: "14px", fontWeight: "600", color: brand.textMain }}>{m.title}</span>
-              </div>
-            ))}
-            {showAddModule ? (
-              <div style={{ marginTop: "10px", padding: "15px", background: "#f1f5f9", borderRadius: "12px" }}>
-                <input autoFocus placeholder="Module Name..." value={newModuleTitle} onChange={(e) => setNewModuleTitle(e.target.value)} style={{ width: "100%", padding: "10px", borderRadius: "8px", border: `1px solid ${brand.border}`, marginBottom: "10px", outline: "none" }} />
-                <div style={{ display: "flex", gap: "8px" }}>
-                  <button onClick={handleAddModule} style={{ flex: 1, background: brand.blue, color: "white", border: "none", padding: "10px", borderRadius: "8px", fontWeight: "700" }}>Add</button>
-                  <button onClick={() => setShowAddModule(false)} style={{ flex: 1, background: "white", border: `1px solid ${brand.border}`, padding: "10px", borderRadius: "8px" }}>Cancel</button>
-                </div>
-              </div>
-            ) : (
-              <button onClick={() => setShowAddModule(true)} style={{ width: "100%", padding: "14px", borderRadius: "12px", border: `2px dashed ${brand.border}`, color: brand.textLight, background: "none", fontWeight: "700", cursor: "pointer", marginTop: "10px" }}>+ Add Module</button>
-            )}
-          </div>
+      <div className="flex-1 max-w-[1400px] w-full mx-auto px-6 py-10 flex flex-col md:flex-row gap-10 items-start">
+        <aside className="w-full md:w-64 shrink-0 md:sticky top-32 flex flex-col gap-2">
+          {tabs.map(tab => (
+            <button key={tab.name} onClick={() => setActiveTab(tab.name)} className={`flex items-center gap-3 px-5 py-3.5 rounded-2xl w-full text-left font-bold transition-all ${activeTab === tab.name ? "bg-slate-900 text-white shadow-lg" : "text-slate-500 hover:bg-slate-100"}`}>
+              {tab.icon} {tab.name}
+            </button>
+          ))}
         </aside>
 
-        <main style={{ background: brand.cardBg, borderRadius: "20px", border: `1px solid ${brand.border}`, padding: "60px", textAlign: "center" }}>
-          <Layout size={48} color={brand.border} style={{ marginBottom: "20px" }} />
-          <h2 style={{ fontSize: "28px", fontWeight: "800", color: brand.textMain, marginBottom: "8px" }}>Create new learning item</h2>
-          <p style={{ color: brand.textLight, marginBottom: "48px" }}>Items will be added to: <span style={{color: brand.blue, fontWeight: "700"}}>{modules.find(m => m.id === selectedModuleId)?.title || "Select a module"}</span></p>
-
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: "24px", maxWidth: "850px", margin: "0 auto" }}>
-            {[
-                { type: "Note", icon: <Edit3 size={28} color={brand.blue} />, desc: "Drive PDF Links" },
-                { type: "Video", icon: <Video size={28} color={brand.blue} />, desc: "YouTube lessons" },
-                { type: "Quiz", icon: <HelpCircle size={28} color={brand.blue} />, desc: "Google Form Links" },
-                { type: "Code Test", icon: <Code size={28} color="#7c3aed" />, desc: "Compiler Challenges" },
-                { type: "Assignment", icon: <FileText size={28} color={brand.blue} />, desc: "PDF projects (Drive)" },
-                { type: "Live Class", icon: <Radio size={28} color="#ef4444" />, desc: "YouTube Live Link" },
-                { type: "Live Test", icon: <Zap size={28} color="#EAB308" />, desc: "Timed assessment" },
-            ].map(item => (
-                <div key={item.type} onClick={() => setActiveModal(item.type)} style={selectorCard}>
-                    {item.icon}
-                    <div style={{ textAlign: "left" }}><div style={cardTitle}>{item.type}</div><div style={cardDesc}>{item.desc}</div></div>
+        <main className="flex-1 w-full max-w-[800px]">
+          {loading ? <div className="py-20 flex justify-center"><div className="animate-spin rounded-full h-12 w-12 border-b-2 border-slate-900"></div></div> :
+           activeTab === "Curriculum" ? (
+            <div className="space-y-8 pb-32">
+              <div className="flex items-end justify-between">
+                <div>
+                  <h2 className="text-3xl font-black mb-1">Curriculum</h2>
+                  <p className="text-slate-500">Manage modules and lessons for this course.</p>
                 </div>
-            ))}
-          </div>
+                {isSavingOrder && <span className="text-blue-500 font-bold text-xs animate-pulse">Saving order...</span>}
+              </div>
+
+              <DragDropContext onDragEnd={onDragEnd}>
+                <Droppable droppableId="modules-list" type="module">
+                  {(provided) => (
+                    <div {...provided.droppableProps} ref={provided.innerRef} className="flex flex-col gap-6">
+                      {modules.map((module, index) => (
+                        <Draggable key={`module-${module.id}`} draggableId={`module-${module.id}`} index={index} isDragDisabled={isFinalized}>
+                          {(provided, snapshot) => (
+                            <div ref={provided.innerRef} {...provided.draggableProps} className={`bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden ${snapshot.isDragging ? 'shadow-2xl border-blue-400 z-50' : ''}`} style={provided.draggableProps.style}>
+                              <div className="p-2 pl-4 flex items-center justify-between bg-slate-50/50">
+                                <div className="flex items-center gap-3 flex-1">
+                                  <div {...provided.dragHandleProps} className="p-2 text-slate-300 hover:text-slate-500"><GripVertical size={18}/></div>
+                                  <h3 onClick={() => toggleModule(module.id)} className="font-extrabold text-slate-800 cursor-pointer flex-1 py-4">{module.title}</h3>
+                                </div>
+                                <button onClick={() => toggleModule(module.id)} className="p-4 text-slate-400 flex items-center gap-3">
+                                  <span className="text-xs bg-white border border-slate-200 px-2 py-1 rounded-lg">{module.lessons?.length || 0} items</span>
+                                  <ChevronDown size={20} className={expandedModules.includes(module.id) ? "rotate-180 transition-transform" : "transition-transform"}/>
+                                </button>
+                              </div>
+
+                              <AnimatePresence>
+                                {expandedModules.includes(module.id) && (
+                                  <motion.div initial={{ height: 0 }} animate={{ height: "auto" }} exit={{ height: 0 }} className="overflow-hidden border-t border-slate-100">
+                                    <div className="p-6">
+                                      <Droppable droppableId={`module-${module.id}`} type="lesson">
+                                        {(providedLesson) => (
+                                          <div {...providedLesson.droppableProps} ref={providedLesson.innerRef} className="space-y-3">
+                                            {module.lessons?.map((lesson: any, lessonIdx: number) => (
+                                              <Draggable key={`lesson-${lesson.id}`} draggableId={`lesson-${lesson.id}`} index={lessonIdx} isDragDisabled={isFinalized}>
+                                                {(providedL, snapshotL) => (
+                                                  <div ref={providedL.innerRef} {...providedL.draggableProps} className={`p-4 bg-white border border-slate-100 rounded-2xl flex items-center justify-between group ${snapshotL.isDragging ? "shadow-xl border-blue-400 scale-[1.02] z-[60]" : "hover:border-slate-300 shadow-sm"}`} style={providedL.draggableProps.style}>
+                                                     <div className="flex items-center gap-3 overflow-hidden flex-1">
+                                                        <div {...providedL.dragHandleProps} className="text-slate-200 group-hover:text-slate-400"><GripVertical size={16}/></div>
+                                                        <div className="p-2 bg-slate-50 rounded-lg">{getLessonIcon(lesson.type)}</div>
+                                                        <div className="truncate font-bold text-slate-800 text-sm">{lesson.title}</div>
+                                                     </div>
+                                                     {!isFinalized && (
+                                                       <div className="flex gap-2">
+                                                         <button onClick={() => handleEditStart(lesson)} className="p-2 text-slate-400 hover:text-blue-500 rounded-lg hover:bg-blue-50 transition-colors"><Edit3 size={16}/></button>
+                                                         <button onClick={() => handleDeleteItem(lesson.id)} className="p-2 text-slate-400 hover:text-red-500 rounded-lg hover:bg-red-50 transition-colors"><Trash2 size={16}/></button>
+                                                       </div>
+                                                     )}
+                                                  </div>
+                                                )}
+                                              </Draggable>
+                                            ))}
+                                            {providedLesson.placeholder}
+                                          </div>
+                                        )}
+                                      </Droppable>
+
+                                      {!isFinalized && (
+                                        showContentPicker === module.id ? (
+                                          <div className="mt-6 p-4 bg-slate-50 rounded-2xl border-2 border-slate-200 border-dashed grid grid-cols-3 gap-3 animate-in fade-in zoom-in duration-300">
+                                            {contentTypes.map(ct => (
+                                              <button key={ct.type} onClick={() => { setSelectedModuleId(module.id); setActiveModal(ct.type); setShowContentPicker(null); }} className="p-4 bg-white border border-slate-200 rounded-xl flex flex-col items-center text-center gap-2 hover:border-blue-500 hover:shadow-md transition-all">
+                                                {ct.icon}
+                                                <span className="text-xs font-black text-slate-900">{ct.type}</span>
+                                              </button>
+                                            ))}
+                                            <button onClick={() => setShowContentPicker(null)} className="p-4 border border-slate-200 rounded-xl flex items-center justify-center text-slate-400 hover:bg-slate-100 transition-all"><X size={20}/></button>
+                                          </div>
+                                        ) : (
+                                          <button onClick={() => setShowContentPicker(module.id)} className="mt-6 w-full py-4 border-2 border-dashed border-slate-200 rounded-2xl text-slate-400 font-bold hover:bg-slate-50 hover:text-slate-600 transition-all text-sm uppercase">
+                                            + Add Content
+                                          </button>
+                                        )
+                                      )}
+                                    </div>
+                                  </motion.div>
+                                )}
+                              </AnimatePresence>
+                            </div>
+                          )}
+                        </Draggable>
+                      ))}
+                      {provided.placeholder}
+                    </div>
+                  )}
+                </Droppable>
+              </DragDropContext>
+
+              {!isFinalized && (
+                showAddModule ? (
+                  <div className="p-6 bg-white border border-slate-200 rounded-3xl shadow-xl space-y-4">
+                    <input autoFocus placeholder="Module Title" value={newModuleTitle} onChange={e => setNewModuleTitle(e.target.value)} className="w-full text-lg p-4 border-2 border-slate-100 rounded-xl focus:border-slate-900 outline-none font-bold" />
+                    <div className="flex gap-4">
+                      <button onClick={handleAddModule} className="flex-1 py-4 bg-slate-900 text-white font-black rounded-xl">Create</button>
+                      <button onClick={() => setShowAddModule(false)} className="flex-1 py-4 bg-slate-100 text-slate-600 font-black rounded-xl">Cancel</button>
+                    </div>
+                  </div>
+                ) : (
+                  <button onClick={() => setShowAddModule(true)} className="w-full py-8 border-2 border-dashed border-slate-300 rounded-[2rem] text-slate-500 font-black text-xl hover:border-slate-500 hover:text-slate-900 transition-all">+ Build New Module</button>
+                )
+              )}
+            </div>
+           ) : activeTab === "Settings" ? (
+             <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
+                <h2 className="text-3xl font-black">Global Settings</h2>
+                <div className="bg-white p-8 rounded-3xl border border-slate-200 shadow-sm flex flex-col gap-6">
+                  <div>
+                    <label className="text-xs font-black text-slate-400 uppercase tracking-widest block mb-2">Thumbnail Link</label>
+                    <div className="flex gap-4">
+                      <input value={courseImageUrl} onChange={e => setCourseImageUrl(e.target.value)} placeholder="https://..." className="flex-1 p-4 border-2 border-slate-100 rounded-xl outline-none focus:border-slate-900 font-medium" />
+                      {courseImageUrl && <img src={courseImageUrl} alt="Preview" className="w-16 h-16 rounded-xl object-cover border border-slate-200 shadow-sm" />}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="text-xs font-black text-slate-400 uppercase tracking-widest block mb-2">Course Title</label>
+                    <input value={courseTitle} onChange={e => setCourseTitle(e.target.value)} className="w-full p-4 border-2 border-slate-100 rounded-xl outline-none focus:border-slate-900 font-bold text-lg" />
+                  </div>
+                  <div>
+                    <label className="text-xs font-black text-slate-400 uppercase tracking-widest block mb-2">Marketing Summary</label>
+                    <textarea rows={4} value={courseDescription} onChange={e => setCourseDescription(e.target.value)} className="w-full p-4 border-2 border-slate-100 rounded-xl outline-none focus:border-slate-900 font-medium" />
+                  </div>
+                  <button onClick={handleSaveSettings} disabled={isSavingSettings} className="w-full py-5 bg-slate-900 text-white font-extrabold text-lg rounded-2xl flex items-center justify-center gap-3 shadow-xl">
+                    {isSavingSettings ? "Saving..." : <><Save size={20}/> Save Settings</>}
+                  </button>
+                </div>
+             </div>
+           ) : (
+             <div className="p-10 text-center text-slate-400 font-bold border-2 border-dashed border-slate-200 rounded-3xl">Analytics and Pricing simplified in Lite Edition.</div>
+           )
+          }
         </main>
       </div>
 
-      {activeModal && (
-        <div style={modalOverlay}>
-          <div style={modalContent}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "32px" }}>
-              <h3 style={{ fontSize: "22px", fontWeight: "800", margin: 0 }}>Add {activeModal}</h3>
-              <X onClick={() => setActiveModal(null)} style={{ cursor: "pointer", color: brand.textLight }} />
-            </div>
-            
-            {activeModal === "Code Test" ? (
-                <div style={{ display: "flex", flexDirection: "column", gap: "20px", maxHeight: "60vh", overflowY: "auto", paddingRight: "10px" }}>
-                    <div><label style={labelStyle}>Overall Test Title</label><input value={itemTitle} onChange={(e) => setItemTitle(e.target.value)} placeholder="e.g. Data Structures Final Exam" style={inputStyle} /></div>
-
-                    {/* ✅ TABS FOR PROBLEMS */}
-                    <div style={{ display: "flex", gap: "10px", borderBottom: `1px solid ${brand.border}`, paddingBottom: "10px" }}>
-                        {problems.map((_, idx) => (
-                            <div key={idx} onClick={() => setActiveProblemIndex(idx)} style={{ padding: "8px 16px", borderRadius: "8px", background: activeProblemIndex === idx ? brand.blue : "#f1f5f9", color: activeProblemIndex === idx ? "white" : brand.textLight, cursor: "pointer", fontWeight: "700", fontSize: "13px", display: "flex", alignItems: "center", gap: "6px" }}>
-                                Problem {idx + 1}
-                                {problems.length > 1 && (<X size={12} onClick={(e) => { e.stopPropagation(); removeProblem(idx); }} />)}
-                            </div>
-                        ))}
-                        {problems.length < 3 && (<button onClick={addProblem} style={{ background: "none", border: `1px dashed ${brand.blue}`, color: brand.blue, borderRadius: "8px", padding: "4px 12px", cursor: "pointer" }}><Plus size={16} /></button>)}
-                    </div>
-
-                    <div style={{ padding: "10px", background: "#f8fafc", borderRadius: "12px", border: `1px solid ${brand.border}` }}>
-                        <div style={{ marginBottom: "15px" }}><label style={labelStyle}>Problem Title</label><input value={problems[activeProblemIndex].title} onChange={(e) => updateActiveProblem("title", e.target.value)} placeholder="e.g. Reverse a String" style={inputStyle} /></div>
-                        <div style={{ marginBottom: "15px" }}><label style={labelStyle}>Difficulty</label><select value={problems[activeProblemIndex].difficulty} onChange={(e) => updateActiveProblem("difficulty", e.target.value)} style={inputStyle}><option>Easy</option><option>Medium</option><option>Hard</option></select></div>
-                        <div style={{ marginBottom: "15px" }}><label style={labelStyle}>Problem Description</label><textarea rows={4} value={problems[activeProblemIndex].description} onChange={(e) => updateActiveProblem("description", e.target.value)} placeholder="Explain the logic required..." style={{...inputStyle, resize: "vertical"}} /></div>
-                        <div>
-                            <label style={labelStyle}>Test Cases</label>
-                            {problems[activeProblemIndex].testCases.map((tc, idx) => (
-                                <div key={idx} style={{ background: "white", padding: "10px", borderRadius: "8px", border: `1px solid ${brand.border}`, marginBottom: "8px" }}>
-                                    <div style={{display: "flex", justifyContent: "space-between", marginBottom: "5px"}}>
-                                        <span style={{fontSize: "11px", fontWeight: "700", color: brand.textLight}}>CASE {idx + 1}</span>
-                                        {problems[activeProblemIndex].testCases.length > 1 && <Trash2 size={14} color="#ef4444" cursor="pointer" onClick={() => removeTestCase(idx)} />}
-                                    </div>
-                                    <div style={{ display: "flex", gap: "10px" }}>
-                                        <input placeholder="Input" value={tc.input} onChange={(e) => updateTestCase(idx, "input", e.target.value)} style={{...inputStyle, flex: 1}} />
-                                        <input placeholder="Output" value={tc.output} onChange={(e) => updateTestCase(idx, "output", e.target.value)} style={{...inputStyle, flex: 1}} />
-                                    </div>
-                                </div>
-                            ))}
-                            <button onClick={addTestCase} style={{fontSize: "13px", color: brand.blue, background: "none", border: "none", cursor: "pointer", fontWeight: "700", display: "flex", alignItems: "center", gap: "5px", marginTop: "5px"}}>+ Add Test Case</button>
-                        </div>
-                    </div>
-                </div>
-            ) : (
-                <div style={{ display: "flex", flexDirection: "column", gap: "24px" }}>
-                    <div><label style={labelStyle}>{activeModal === "Heading" ? "Heading Name" : "Item Title"}</label><input value={itemTitle} onChange={(e) => setItemTitle(e.target.value)} placeholder="e.g. Phase 1: Basics" style={inputStyle} /></div>
-                    {activeModal === "Assignment" && (<div><label style={labelStyle}>Description (Optional)</label><textarea rows={3} value={itemInstructions} onChange={(e) => setItemInstructions(e.target.value)} placeholder="Explain what students need to do..." style={{ ...inputStyle, resize: "vertical" }} /></div>)}
-                    {activeModal !== "Heading" && (
-                        <>
-                        <div><label style={labelStyle}>{activeModal === "Assignment" ? "Submission Drive Link (Google Form/Folder)" : activeModal === "Note" ? "Google Drive PDF Link" : "YouTube / Form Link"}</label><div style={{ position: "relative" }}><Link size={18} style={{ position: "absolute", left: "14px", top: "14px", color: brand.textLight }} /><input value={itemUrl} onChange={(e) => setItemUrl(e.target.value)} placeholder="https://..." style={{ ...inputStyle, paddingLeft: "45px" }} /></div></div>
-                        {activeModal === "Assignment" && (<div style={{ display: "flex", alignItems: "center", gap: "10px", marginTop: "5px" }}><input type="checkbox" id="mandatoryCheck" checked={isMandatory} onChange={(e) => setIsMandatory(e.target.checked)} style={{ width: "18px", height: "18px", cursor: "pointer" }} /><label htmlFor="mandatoryCheck" style={{ fontSize: "14px", color: "#475569", fontWeight: "600", cursor: "pointer" }}>Mark as Mandatory</label></div>)}
-                        {activeModal === "Live Test" && (<div><label style={labelStyle}>Test Duration (Minutes)</label><div style={{ position: "relative" }}><Clock size={18} style={{ position: "absolute", left: "14px", top: "14px", color: brand.textLight }} /><input type="number" value={duration} onChange={(e) => setDuration(e.target.value)} placeholder="60" style={{ ...inputStyle, paddingLeft: "45px" }} /></div></div>)}
-                        </>
-                    )}
-                </div>
-            )}
-            <button onClick={saveContentItem} style={saveButton}>Save {activeModal === "Code Test" ? "Test" : activeModal === "Heading" ? "Section Heading" : "Learning Item"}</button>
+      <AnimatePresence>
+        {showFinalizeModal && (
+          <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-md flex items-center justify-center z-[200] p-4">
+            <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} className="bg-white max-w-md w-full rounded-[2.5rem] p-10 shadow-2xl space-y-6">
+              <h3 className="text-3xl font-black tracking-tight">Finalize Course?</h3>
+              <p className="text-slate-500 font-medium leading-relaxed">This will lock the curriculum permanently. Students will be able to claim certificates upon completion.</p>
+              <input value={finalizeConfirmation} onChange={e => setFinalizeConfirmation(e.target.value)} placeholder="Type FINALIZE" className="w-full p-5 border-2 border-red-500/20 rounded-2xl outline-none focus:border-red-500 font-black tracking-widest text-center text-red-600 bg-red-50/30" />
+              <div className="flex gap-4">
+                <button onClick={() => setShowFinalizeModal(false)} className="flex-1 py-4 font-bold text-slate-500 hover:bg-slate-50 rounded-xl">Cancel</button>
+                <button onClick={handleFinalize} disabled={finalizeConfirmation !== "FINALIZE"} className="flex-1 py-4 bg-red-600 text-white font-extrabold rounded-xl disabled:opacity-30">Confirm Lock</button>
+              </div>
+            </motion.div>
           </div>
-        </div>
-      )}
-      {toast.show && (<div style={{ position: "fixed", top: "20px", right: "20px", zIndex: 9999, background: "white", padding: "16px 24px", borderRadius: "12px", boxShadow: "0 10px 30px -5px rgba(0,0,0,0.15)", borderLeft: `6px solid ${toast.type === "success" ? brand.green : "#ef4444"}`, display: "flex", alignItems: "center", gap: "12px", animation: "slideIn 0.3s ease-out" }}>{toast.type === "success" ? <CheckCircle size={24} color={brand.green} /> : <AlertCircle size={24} color="#ef4444" />}<div><h4 style={{ margin: "0 0 4px 0", fontSize: "14px", fontWeight: "700", color: brand.textMain }}>{toast.type === "success" ? "Success" : "Error"}</h4><p style={{ margin: 0, fontSize: "13px", color: brand.textLight }}>{toast.message}</p></div><button onClick={() => setToast({ ...toast, show: false })} style={{ background: "none", border: "none", cursor: "pointer", marginLeft: "10px" }}><X size={16} color="#94a3b8" /></button><style>{`@keyframes slideIn { from { opacity: 0; transform: translateX(20px); } to { opacity: 1; transform: translateX(0); } }`}</style></div>)}
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {activeModal && (
+          <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-[150] p-4">
+            <motion.div initial={{ opacity: 0, y: 30 }} animate={{ opacity: 1, y: 0 }} className="bg-white rounded-[2rem] p-10 max-w-xl w-full shadow-2xl space-y-6 relative">
+               <button onClick={() => { setActiveModal(null); resetForm(); }} className="absolute top-6 right-6 text-slate-400 hover:text-slate-900"><X/></button>
+               <h3 className="text-2xl font-black">{editingItem ? "Edit" : "Add"} {activeModal}</h3>
+               <div className="space-y-4">
+                 <div>
+                    <label className="text-xs font-black text-slate-400 uppercase tracking-widest block mb-2">Lesson Title</label>
+                    <input autoFocus value={itemTitle} onChange={e => setItemTitle(e.target.value)} placeholder="Lesson name..." className="w-full p-4 border-2 border-slate-100 rounded-xl outline-none focus:border-blue-500 font-bold" />
+                 </div>
+                 <div>
+                    <label className="text-xs font-black text-slate-400 uppercase tracking-widest block mb-2">Content URL</label>
+                    <input value={itemUrl} onChange={e => setItemUrl(e.target.value)} placeholder="https://..." className="w-full p-4 border-2 border-slate-100 rounded-xl outline-none focus:border-blue-500 font-medium" />
+                 </div>
+                 <div className="flex gap-4 items-center">
+                    <div className="flex-1">
+                      <label className="text-xs font-black text-slate-400 uppercase tracking-widest block mb-2">Duration (mins)</label>
+                      <input type="number" value={duration} onChange={e => setDuration(e.target.value)} className="w-full p-4 border-2 border-slate-100 rounded-xl outline-none focus:border-blue-500 font-bold" />
+                    </div>
+                    <label className="flex-1 mt-6 flex items-center gap-3 cursor-pointer p-4 border border-slate-100 rounded-xl hover:bg-slate-50">
+                        <input type="checkbox" checked={isMandatory} onChange={e => setIsMandatory(e.target.checked)} className="w-5 h-5 accent-slate-900" />
+                        <span className="text-sm font-bold text-slate-700">Mandatory</span>
+                    </label>
+                 </div>
+               </div>
+               <div className="flex gap-4 pt-4">
+                 <button onClick={() => { setActiveModal(null); resetForm(); }} className="flex-1 py-4 bg-slate-100 text-slate-500 font-black rounded-xl">Discard</button>
+                 <button onClick={editingItem ? handleEditSave : saveContentItem} className="flex-1 py-4 bg-blue-600 text-white font-black rounded-xl shadow-lg shadow-blue-600/20">Save Lesson</button>
+               </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {toast.show && (
+          <div className="fixed bottom-10 left-1/2 -translate-x-1/2 z-[300] bg-slate-900 text-white px-8 py-4 rounded-full shadow-2xl flex items-center gap-3 border border-slate-700">
+            {toast.type === "success" ? <CheckCircle className="text-emerald-400" size={18}/> : <AlertCircle className="text-red-400" size={18}/>}
+            <span className="text-xs font-black uppercase tracking-widest">{toast.message}</span>
+          </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };
-
-const selectorCard = { display: "flex", alignItems: "center", gap: "20px", padding: "24px", background: "white", borderRadius: "16px", border: "1.5px solid #cbd5e1", cursor: "pointer", transition: "all 0.2s ease", boxShadow: "0 2px 4px rgba(0,0,0,0.02)" };
-const cardTitle = { fontSize: "16px", fontWeight: "800", color: "#1e293b", marginBottom: "4px" };
-const cardDesc = { fontSize: "12px", color: "#64748b" };
-const modalOverlay = { position: "fixed" as const, top: 0, left: 0, right: 0, bottom: 0, background: "rgba(15, 23, 42, 0.7)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000, padding: "20px" };
-const modalContent = { background: "#F8FAFC", width: "100%", maxWidth: "600px", padding: "40px", borderRadius: "24px", boxShadow: "0 25px 50px -12px rgba(0,0,0,0.5)" };
-const labelStyle = { display: "block", marginBottom: "8px", fontSize: "12px", fontWeight: "800", color: "#1e293b", textTransform: "uppercase" as const, letterSpacing: "0.5px" };
-const inputStyle = { width: "100%", padding: "14px", borderRadius: "12px", border: "1.5px solid #cbd5e1", fontSize: "15px", outline: "none", boxSizing: "border-box" as const, background: "white" };
-const saveButton = { width: "100%", padding: "16px", marginTop: "32px", background: "#005EB8", color: "white", border: "none", borderRadius: "14px", fontSize: "16px", fontWeight: "800", cursor: "pointer", boxShadow: "0 10px 15px -3px rgba(0, 94, 184, 0.3)" };
 
 export default CourseBuilder;

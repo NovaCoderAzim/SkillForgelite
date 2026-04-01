@@ -1,172 +1,135 @@
-import { useState } from "react"; 
+import { useState, useRef, useEffect } from "react";
 import { Outlet, useNavigate, useLocation } from "react-router-dom";
-import { 
-  LayoutDashboard, BookOpen, UserPlus, PlusCircle, LogOut, Bell, 
-  ChevronRight, Code, Menu, Settings, Users // ✅ Added Users Icon
-} from "lucide-react"; 
+import {
+    LayoutDashboard, BookOpen, Users, Settings, LogOut,
+    ChevronDown, Zap, Video
+} from "lucide-react";
+import { motion, AnimatePresence } from "framer-motion";
+
+// --- CUSTOM HOOK: CLICK OUTSIDE TO CLOSE ---
+function useOnClickOutside(ref: any, handler: any) {
+    useEffect(() => {
+        const listener = (event: any) => {
+            if (!ref.current || ref.current.contains(event.target)) return;
+            handler(event);
+        };
+        document.addEventListener("mousedown", listener);
+        document.addEventListener("touchstart", listener);
+        return () => {
+            document.removeEventListener("mousedown", listener);
+            document.removeEventListener("touchstart", listener);
+        };
+    }, [ref, handler]);
+}
 
 const DashboardLayout = () => {
-  const navigate = useNavigate();
-  const location = useLocation();
-  const [collapsed, setCollapsed] = useState(false);
-  
-  // ✅ Profile Dropdown State
-  const [showProfileMenu, setShowProfileMenu] = useState(false);
-  const instructorData = { name: "Instructor", email: "instructor@iqmath.com" };
+    const navigate = useNavigate();
+    const location = useLocation();
 
-  // 🎨 UPDATED BRAND PALETTE (Subtle Light Professional Theme)
-  const brand = {
-    iqBlue: "#005EB8",       // Logo Blue (Identity)
-    iqGreen: "#87C232",      // Logo Green (Identity)
-    
-    // UI Colors - UPDATED
-    mainBg: "#E2E8F0",       // ✅ Lighter Slate Background instead of dark gray
-    sidebarBg: "#F8FAFC",    // ✅ Very very light gray (off-white) for sidebar
-    cardBg: "#F8FAFC",       // ✅ Very very light gray (off-white) for content cards instead of pure white
-    
-    // Text Colors
-    textMain: "#1e293b",     // Dark Slate (Professional Text)
-    textLight: "#64748b",    // Muted Slate (Subtle Text)
-    
-    // Borders & Accents
-    border: "#cbd5e1",       // Slightly darker border for definition
-    danger: "#ef4444"
-  };
+    // States
+    const [showProfile, setShowProfile] = useState(false);
 
-  const menuItems = [
-    { label: "Home", path: "/dashboard", icon: <LayoutDashboard size={20} /> },
-    { label: "My Courses", path: "/dashboard/courses", icon: <BookOpen size={20} /> },
-    { label: "Code Arena", path: "/dashboard/code-arena", icon: <Code size={20} /> },
-    { label: "Add Admits", path: "/dashboard/add-admits", icon: <UserPlus size={20} /> },
-    // ✅ NEW: Student Management Link
-    { label: "Students", path: "/dashboard/students", icon: <Users size={20} /> },
-    { label: "Create Course", path: "/dashboard/create-course", icon: <PlusCircle size={20} /> },
-  ];
+    // Refs for click-outside
+    const profileRef = useRef<HTMLDivElement>(null);
 
-  const handleLogout = () => {
-    localStorage.removeItem("token");
-    navigate("/");
-  };
+    useOnClickOutside(profileRef, () => setShowProfile(false));
 
-  return (
-    <div style={{ display: "flex", height: "100vh", background: brand.mainBg, fontFamily: "'Inter', sans-serif" }}>
-      
-      {/* SIDEBAR: Floating Effect on Subtle Gray */}
-      <aside style={{ 
-        width: collapsed ? "80px" : "280px", 
-        background: brand.sidebarBg, 
-        borderRight: `1px solid ${brand.border}`, 
-        display: "flex", flexDirection: "column", 
-        position: "relative", zIndex: 10, 
-        boxShadow: "4px 0 24px rgba(0,0,0,0.04)", 
-        transition: "width 0.3s ease" 
-      }}>
-        
-        {/* LOGO SECTION */}
-        <div style={{ padding: collapsed ? "24px 0" : "32px 24px", borderBottom: `1px solid ${brand.border}`, display: "flex", flexDirection: collapsed ? "column" : "row", alignItems: "center", justifyContent: collapsed ? "center" : "space-between", gap: "10px" }}>
-          {!collapsed && (
-            <div>
-                {/* IDENTITY KEPT STRICTLY BLUE & GREEN */}
-                <h2 style={{ fontSize: "24px", fontWeight: "800", color: brand.textMain, letterSpacing: "-0.5px", margin: 0 }}>
-                  <span style={{ color: brand.iqBlue }}>iQ</span>math
-                </h2>
-                <span style={{ fontSize: "11px", color: brand.iqGreen, fontWeight: "700", textTransform: "uppercase", letterSpacing: "1.5px", marginTop: "4px", display: "block" }}>
-                  Instructor
-                </span>
-            </div>
-          )}
-          <button onClick={() => setCollapsed(!collapsed)} style={{ background: "transparent", border: "none", cursor: "pointer", color: brand.textLight, padding: "8px", borderRadius: "8px", display: "flex", alignItems: "center", justifyContent: "center" }}>
-            <Menu size={24} />
-          </button>
-        </div>
+    const navItems = [
+        { name: "Overview", path: "/dashboard", icon: LayoutDashboard },
+        { name: "Courses", path: "/dashboard/courses", icon: BookOpen },
+        { name: "Students", path: "/dashboard/students", icon: Users },
+        { name: "Meetings", path: "/dashboard/meetings", icon: Video },
+    ];
 
-        {/* NAVIGATION */}
-        <nav style={{ flex: 1, padding: "24px 12px", display: "flex", flexDirection: "column", gap: "8px", overflowY: "auto" }}>
-          {menuItems.map((item) => {
-            const isActive = location.pathname === item.path || location.pathname === item.path + "/";
-            
-            return (
-              <div 
-                key={item.path} 
-                onClick={() => navigate(item.path)} 
-                title={collapsed ? item.label : ""} 
-                style={{ 
-                  display: "flex", alignItems: "center", justifyContent: collapsed ? "center" : "space-between", 
-                  padding: "14px 16px", borderRadius: "10px", cursor: "pointer", 
-                  
-                  // Active state uses the new cardBg (off-white)
-                  background: isActive ? brand.cardBg : "transparent",
-                  color: isActive ? brand.iqBlue : brand.textLight, 
-                  boxShadow: isActive ? "0 2px 5px rgba(0,0,0,0.05)" : "none",
-                  fontWeight: isActive ? "700" : "500", 
-                  transition: "all 0.2s ease-in-out" 
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
-                  {item.icon}
-                  {!collapsed && <span style={{ fontSize: "15px" }}>{item.label}</span>}
-                </div>
-                {!collapsed && isActive && <ChevronRight size={16} color={brand.iqBlue} strokeWidth={2.5} />}
-              </div>
-            );
-          })}
-        </nav>
+    const handleLogout = () => {
+        localStorage.clear();
+        navigate("/login");
+    };
 
-        {/* FOOTER */}
-        <div style={{ padding: "20px", borderTop: `1px solid ${brand.border}` }}>
-          <div onClick={handleLogout} style={{ display: "flex", alignItems: "center", justifyContent: collapsed ? "center" : "flex-start", gap: "12px", padding: "12px 16px", color: brand.textLight, cursor: "pointer", fontWeight: "600", borderRadius: "8px", transition: "background 0.2s" }} onMouseOver={(e) => {e.currentTarget.style.color = brand.danger; e.currentTarget.style.background = "#FEF2F2"}} onMouseOut={(e) => {e.currentTarget.style.color = brand.textLight; e.currentTarget.style.background = "transparent"}}>
-            <LogOut size={20} strokeWidth={1.5} /> {!collapsed && <span>Sign Out</span>}
-          </div>
-        </div>
-      </aside>
+    return (
+        <div className="min-h-screen bg-[#f8fafc] text-slate-900 font-sans selection:bg-black selection:text-white relative pb-20">
 
-      {/* MAIN CONTENT AREA */}
-      <main style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
-        
-        {/* HEADER */}
-        <header style={{ 
-          height: "80px", 
-          background: brand.sidebarBg, // Matches sidebar (off-white)
-          borderBottom: `1px solid ${brand.border}`, 
-          display: "flex", alignItems: "center", justifyContent: "space-between", 
-          padding: "0 40px" 
-        }}>
-          <div>
-            <h1 style={{ fontSize: "22px", fontWeight: "700", color: brand.textMain }}>
-              {menuItems.find(i => i.path === location.pathname)?.label || "Dashboard"}
-            </h1>
-          </div>
+            {/* 🎨 THEME: Abstract Black/White/Gray Gradient Mesh */}
+            <div className="fixed top-[-10%] left-[-10%] w-[50%] h-[50%] bg-white rounded-full blur-[120px] pointer-events-none opacity-90 z-0" />
+            <div className="fixed bottom-[-10%] right-[-5%] w-[60%] h-[60%] bg-slate-200/50 rounded-full blur-[150px] pointer-events-none z-0" />
+            <div className="fixed top-[20%] right-[20%] w-[30%] h-[30%] bg-gray-300/30 rounded-full blur-[100px] pointer-events-none z-0" />
 
-          <div style={{ display: "flex", alignItems: "center", gap: "20px" }}>
-            <button style={{ background: "transparent", border: "none", cursor: "pointer", padding: "8px", borderRadius: "50%" }}>
-              <Bell size={22} color={brand.textLight} strokeWidth={1.5} />
-            </button>
-            
-            {/* PROFILE DROPDOWN */}
-            <div style={{ position: "relative" }}>
-                <button onClick={() => setShowProfileMenu(!showProfileMenu)} style={{ width: "40px", height: "40px", borderRadius: "50%", background: brand.iqBlue, color: "white", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: "700", fontSize: "16px", boxShadow: "0 4px 10px rgba(0, 94, 184, 0.3)", border: "none", cursor: "pointer" }}>IN</button>
-                
-                {showProfileMenu && (
-                    <div style={{ position: "absolute", right: 0, top: "50px", width: "240px", background: brand.cardBg, borderRadius: "12px", boxShadow: "0 10px 25px -5px rgba(0, 0, 0, 0.1)", padding: "16px", zIndex: 100, border: `1px solid ${brand.border}` }}>
-                        <div style={{ marginBottom: "16px", borderBottom: `1px solid ${brand.border}`, paddingBottom: "16px" }}>
-                            <p style={{ fontWeight: "700", color: brand.textMain, margin: 0 }}>{instructorData.name}</p>
-                            <p style={{ fontSize: "12px", color: brand.textLight, margin: "4px 0 0 0" }}>{instructorData.email}</p>
+            {/* 🚀 TOP NAVIGATION BAR */}
+            <nav className="sticky top-0 z-50 px-4 md:px-8 py-4">
+                <div className="max-w-[1600px] mx-auto bg-white/70 backdrop-blur-2xl border border-white/60 rounded-[2rem] shadow-[0_8px_30px_rgba(0,0,0,0.04)] flex items-center justify-between px-6 py-3">
+
+                    {/* Logo */}
+                    <div className="flex items-center gap-3">
+                        <div className="w-10 h-10 bg-black rounded-xl flex items-center justify-center shadow-md">
+                            <Zap size={20} className="text-white fill-white" />
                         </div>
-                        <button onClick={() => { navigate("/dashboard/settings"); setShowProfileMenu(false); }} style={{ display: "flex", alignItems: "center", gap: "10px", width: "100%", padding: "10px", borderRadius: "8px", border: "none", background: "transparent", color: brand.textMain, cursor: "pointer", textAlign: "left", fontSize: "14px", fontWeight: "500" }} onMouseOver={(e) => e.currentTarget.style.background = brand.mainBg} onMouseOut={(e) => e.currentTarget.style.background = "transparent"}><Settings size={18} /> Settings</button>
-                        <button onClick={handleLogout} style={{ display: "flex", alignItems: "center", gap: "10px", width: "100%", padding: "10px", borderRadius: "8px", border: "none", background: "transparent", color: brand.danger, cursor: "pointer", textAlign: "left", fontSize: "14px", fontWeight: "600", marginTop: "4px" }} onMouseOver={(e) => e.currentTarget.style.background = "#fef2f2"} onMouseOut={(e) => e.currentTarget.style.background = "transparent"}><LogOut size={18} /> Logout</button>
+                        <span className="text-2xl font-black tracking-tighter text-black">SkillForge<span className="text-gray-400">.</span></span>
                     </div>
-                )}
-            </div>
-          </div>
-        </header>
 
-        {/* CONTENT (With new Lighter Gray Background) */}
-        <div style={{ flex: 1, padding: "40px", overflowY: "auto" }}>
-          <Outlet />
+                    {/* Horizontal Links */}
+                    <div className="hidden lg:flex items-center gap-2 bg-slate-100/50 p-1.5 rounded-2xl border border-slate-200/50">
+                        {navItems.map((item) => {
+                            const isActive = location.pathname === item.path;
+                            return (
+                                <button key={item.name} onClick={() => navigate(item.path)}
+                                    className={`flex items-center gap-2 px-5 py-2.5 rounded-xl font-bold text-sm transition-all ${isActive ? 'bg-white text-black shadow-sm border border-slate-200/50' : 'text-slate-500 hover:text-black hover:bg-white/50'}`}
+                                >
+                                    <item.icon size={16} /> {item.name}
+                                </button>
+                            );
+                        })}
+                    </div>
+
+                    {/* Right Actions */}
+                    <div className="flex items-center gap-4 relative">
+
+                        {/* Removed Bell Icon and Notification Center */}
+                        <div className="h-8 w-px bg-slate-200"></div>
+
+                        {/* PROFILE MENU */}
+                        <div ref={profileRef} className="relative">
+                            <button onClick={() => { setShowProfile(!showProfile); }} className="flex items-center gap-3 group p-1 pr-3 rounded-full hover:bg-slate-50 transition-all border border-transparent hover:border-slate-200">
+                                <div className="w-10 h-10 rounded-full bg-slate-100 border-2 border-white shadow-sm flex items-center justify-center overflow-hidden">
+                                    <img src={`https://api.dicebear.com/7.x/notionists/svg?seed=SkillForge&backgroundColor=e2e8f0`} alt="avatar" className="w-full h-full object-cover" />
+                                </div>
+                                <div className="text-left hidden sm:block">
+                                    <p className="text-xs font-black text-black leading-none mb-0.5">Instructor</p>
+                                    <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">Admin Panel</p>
+                                </div>
+                                <ChevronDown size={14} className="text-slate-400 group-hover:text-black transition-colors" />
+                            </button>
+
+                            <AnimatePresence>
+                                {showProfile && (
+                                    <motion.div initial={{ opacity: 0, y: 10, scale: 0.95 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 10, scale: 0.95 }}
+                                        className="absolute top-14 right-0 w-64 bg-white/90 backdrop-blur-2xl border border-slate-200/60 rounded-[2rem] shadow-[0_20px_50px_rgba(0,0,0,0.1)] p-3 z-50"
+                                    >
+                                        <div className="p-4 bg-slate-50 rounded-xl border border-slate-100 mb-2">
+                                            <p className="font-black text-sm text-black">admin@skillforge.com</p>
+                                            <p className="text-[10px] font-bold text-slate-500 uppercase mt-1">Super Admin</p>
+                                        </div>
+                                        <button onClick={() => { navigate("/dashboard/settings"); setShowProfile(false); }} className="w-full flex items-center gap-3 px-4 py-3 text-xs font-black uppercase tracking-widest text-slate-600 hover:text-black hover:bg-slate-50 rounded-xl transition-colors">
+                                            <Settings size={16} /> Platform Settings
+                                        </button>
+                                        <div className="h-px w-full bg-slate-100 my-1"></div>
+                                        <button onClick={handleLogout} className="w-full flex items-center gap-3 px-4 py-3 text-xs font-black uppercase tracking-widest text-red-500 hover:bg-red-50 rounded-xl transition-colors">
+                                            <LogOut size={16} /> Secure Logout
+                                        </button>
+                                    </motion.div>
+                                )}
+                            </AnimatePresence>
+                        </div>
+
+                    </div>
+                </div>
+            </nav>
+
+            {/* 📄 MAIN CONTENT AREA */}
+            <main className="w-full pt-4">
+                <Outlet />
+            </main>
         </div>
-      </main>
-    </div>
-  );
+    );
 };
 
 export default DashboardLayout;
